@@ -13,12 +13,9 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 
-# optional: API keys are only needed when their integration is used
 Copy-Item ..\.env.example ..\.env
 
 uvicorn app.main:app --reload
-# -> http://127.0.0.1:8000/health  returns {"status":"ok"}
-# -> http://127.0.0.1:8000/docs    interactive API docs
 ```
 
 ## Tests and lint
