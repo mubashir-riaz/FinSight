@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # `.env` lives at the repository root (one level above `backend/`).
@@ -42,6 +42,18 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
 
     database_url: str | None = None
+
+    # Financial Modeling Prep (verified 2026-12-26: `/stable` API; legacy `/api/v3` is not
+    # available to accounts created after Aug 2025). The free plan is documented as up to
+    # 5 years of history and a daily call cap. TODO verify against your own plan.
+    fmp_base_url: str = "https://financialmodelingprep.com/stable"
+    fmp_timeout_seconds: float = Field(default=10.0, gt=0)
+    fmp_max_retries: int = Field(default=2, ge=0, le=5)
+    fmp_statement_years: int = Field(default=5, ge=2, le=30)
+
+    # On-disk cache for raw API responses (saves rate-limited calls). TTL <= 0 disables it.
+    cache_dir: Path = REPO_ROOT / "backend" / ".cache"
+    cache_ttl_seconds: int = 86_400
 
     def require_key(self, name: ApiKeyName) -> str:
         """Return the API key value, or raise `MissingApiKeyError` if it is unset or blank."""
