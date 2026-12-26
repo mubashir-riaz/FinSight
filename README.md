@@ -16,7 +16,15 @@ pip install -e ".[dev]"
 Copy-Item ..\.env.example ..\.env
 
 uvicorn app.main:app --reload
+# -> http://127.0.0.1:8000/health
+# -> http://127.0.0.1:8000/docs
 ```
+
+## Available API endpoints
+
+- `GET /health` — health check (works with no API keys)
+- `GET /api/companies/search?q=<query>&limit=10` — search tickers via FMP
+- `GET /api/companies/{ticker}/financials` — company profile, annual statements, Python-computed metrics, and evidence IDs (requires `FMP_API_KEY`)
 
 ## Tests and lint
 

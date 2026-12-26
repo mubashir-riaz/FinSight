@@ -4,7 +4,7 @@ Short entries per phase. The plan lives in [PHASES.md](PHASES.md).
 
 ## Phase 1 — Foundation (2026-12-25)
 
-**Status:** Done; awaiting G1 review.
+**Status:** Done.
 
 **Built**
 - `backend/` FastAPI skeleton: app factory (`app/main.py`), `/health` route (`app/api/health.py`).
@@ -29,3 +29,39 @@ Short entries per phase. The plan lives in [PHASES.md](PHASES.md).
 **Skeleton (2026-12-25):** Added empty module packages, each with a one-line docstring and no logic: `app/{data,schemas,analysis,research,llm,agents,workflow,db}`, `backend/eval/`, `tests/fixtures/`, and a `frontend/README.md` placeholder. README now has the layout and a flow diagram. Ruff is clean, all packages import, and 8 tests pass. `PHASES.md` needed no change because the paths match the planned deliverables.
 
 **Docs layout (2026-12-25):** The planning docs are now tracked in Git under `docs/` (`project_context.md`, `PHASES.md`, `PROGRESS.md`). `AGENTS.md` stays at the repo root so agents load it automatically. It is ignored locally via `.git/info/exclude` and is not committed. All of these are temporary and will be deleted at the end of the project.
+
+---
+
+## Phase 2 — Financial data (2026-12-26)
+
+**Status:** Done (offline complete; live FMP verification pending `FMP_API_KEY`).
+
+**FMP docs verification (2026-12-26)**
+- Legacy `/api/v3` endpoints were deprecated for accounts created after Aug 31, 2025. Client targets `/stable`: `profile`, `search-symbol`, `income-statement`, `balance-sheet-statement`, `cash-flow-statement`.
+- Free plan documented at 250 calls/day and up to 5 years of history (`TODO verify` against live account).
+- `capitalExpenditure` is documented as a negative cash outflow (`freeCashFlow = operatingCashFlow + capitalExpenditure`); `metrics.py` uses `operating_cash_flow - abs(capital_expenditure)` so the formula is sign-safe.
+- Statement year field is `fiscalYear` (with `calendarYear` also accepted as an alias). Unknown symbols return `[]`.
+
+**Built**
+- `app/config.py`: added FMP settings (`fmp_base_url`, `fmp_timeout_seconds`, `fmp_max_retries`, `fmp_statement_years`) and cache settings (`cache_dir`, `cache_ttl_seconds`).
+- `app/data/errors.py` & `app/api/errors.py`: typed data-source exceptions (`DataSourceError`, `TickerNotFoundError`, `RateLimitError`, `UpstreamError`) and FastAPI exception handlers (`MissingApiKeyError` → 503, `TickerNotFoundError` → 404, `RateLimitError` → 429, `UpstreamError` → 502).
+- `app/data/cache.py`: atomic `JsonFileCache` with TTL and secret-free cache keys.
+- `app/data/fmp_client.py`: async `FMPClient` with retries/exponential backoff on 429/5xx/transport errors, API key redaction in errors, cache integration, and `httpx` INFO logging silenced in `app/main.py` so query-string keys are not logged.
+- `app/schemas/financials.py`: Pydantic v2 models reading camelCase FMP JSON into snake_case optional fields, plus `MetricInput` and `MetricValue`.
+- `app/analysis/metrics.py`: 11 pure-Python metrics (`revenue_growth_yoy`, `gross_margin`, `operating_margin`, `net_margin`, `operating_cash_flow`, `free_cash_flow`, `fcf_margin`, `debt_to_equity`, `current_ratio`, `interest_coverage`, `return_on_equity`). Missing inputs and zero/negative denominators return `value=None` with `unavailable_reason`.
+- `app/research/context.py`: `build_research_context` combining profile, statements, metrics, and unique `EvidenceItem`s (`fmp:profile:<field>`, `fmp:<income|balance|cashflow>:<fy>:<field>`, `metric:<name>:<fy>`) with `derived_from` links.
+- `app/api/companies.py`: `GET /api/companies/search?q=&limit=` and `GET /api/companies/{ticker}/financials`.
+- `tests/fixtures/fmp_synthetic/*.json`: clearly labeled synthetic FMP-shaped fixtures for made-up ticker `TSTC` (FY2022–FY2024) used for offline testing.
+- Tests: `test_cache.py`, `test_metrics.py`, `test_fmp_client.py` (including 2 `@pytest.mark.live` checks), `test_context.py`, `test_companies_api.py`.
+
+**Verified**
+- `pytest`: 56 passed offline, 2 live tests deselected by default; `pytest -m live` cleanly skips both when `FMP_API_KEY` is unset.
+- `ruff check .` and `ruff format --check .`: clean across all 31 files.
+- Live uvicorn smoke test without API keys: `/health` → `200 {"status":"ok"}`; `/openapi.json` lists `/health`, `/api/companies/search`, `/api/companies/{ticker}/financials`; company endpoints return `503` naming `FMP_API_KEY`.
+- Hand-checked synthetic FY2024 metrics (`test_metrics_match_hand_calculated_fixture`): `gross_margin = 480M/1200M = 0.40`, `free_cash_flow = 300M - |-90M| = 210M`, `debt_to_equity = 400M/800M = 0.50`, `current_ratio = 600M/300M = 2.0`, `interest_coverage = 240M/20M = 12.0`, `return_on_equity = 176M/800M = 0.22`.
+
+**Installed versions:** added `respx 0.23.1`; bumped minimum `pydantic>=2.11` in `pyproject.toml`.
+
+**Notes / open items**
+- `.env` is not configured yet, so live FMP verification has not run. Once `FMP_API_KEY` is added to `.env`, run `pytest -m live`, hit `GET /api/companies/AAPL/financials`, and hand-check 3 live metrics against raw AAPL values (and optionally record real AAPL/NVDA fixtures).
+- `PHASES.md` updated to reflect `/stable` FMP paths, added `data/errors.py` and `api/errors.py` (reusable in Phases 3–5), established evidence-ID format in `context.py`, and synthetic fixtures.

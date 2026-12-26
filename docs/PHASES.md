@@ -41,8 +41,8 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| FMP free-tier limits (daily call cap, endpoint availability, history depth, US-only symbols) and terms of use | Data gaps, blocked development | **TODO verify** the plan limits and ToS before Phase 2. Cache raw responses on disk. Use recorded fixtures for all tests. Scope to US tickers. |
-| FMP endpoint paths/fields (legacy `/api/v3` vs `/stable`) | Wrong parsing | **TODO verify** against the docs plus one real response. Save that response as a fixture. Parse only verified fields. Missing field → `None` plus an "unavailable" note. |
+| FMP free-tier limits (daily call cap, endpoint availability, history depth, US-only symbols) and terms of use | Data gaps, blocked development | Docs state 250 calls/day and 5 years history on free plan; **TODO verify** against live account and ToS. Raw responses cached on disk (`backend/.cache/fmp/`). Offline tests use synthetic fixtures (`tests/fixtures/fmp_synthetic/`). Scope to US tickers. |
+| FMP endpoint paths/fields (legacy `/api/v3` vs `/stable`) | Wrong parsing | Verified against FMP docs: legacy `/api/v3` deprecated for accounts created after Aug 2025; client uses `/stable`. Only documented fields are modeled; missing fields → `None` + `unavailable_reason`. **TODO verify** against live response via `pytest -m live` once `FMP_API_KEY` is set. |
 | Finnhub free-tier limits, news coverage, and ToS for storing/displaying news | Thin news, legal issues | **TODO verify.** Store only headline, source, URL, date, and summary. Link out to the article. Empty news is valid input. |
 | LLM reliability (invalid JSON, hallucinated numbers, rate limits, latency) | Broken runs, false claims | Structured output validated by Pydantic. One retry on validation failure, then a typed error. Numbers come only from the Python-computed context. Fake LLM provider for tests. **TODO verify** Gemini model name, structured-output support, and free-tier rate limits. |
 | Claim verification ("LLM grading LLM") | Weak differentiator | Deterministic checks first: cited evidence ID exists, and numeric claims match computed metrics within tolerance. The LLM judges only qualitative support. Report verdict counts openly. |
@@ -83,7 +83,7 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 1 — Foundation
 
-- **Status:** Done (awaiting G1 review)
+- **Status:** Done
 - **Goal:** A runnable, tested FastAPI backend skeleton with env-based config and project conventions in place.
 - **Work:** Backend-only layout (`backend/`; the frontend is added in Phase 6). Virtualenv and dependencies via `pyproject.toml`. pydantic-settings config reads `.env`, and **all API keys are optional at startup**: each integration calls `settings.require_key(...)` when it is used and gets a clear `MissingApiKeyError` if the key is not set. Also a `/health` endpoint, basic logging, pytest config with a `live` marker (skipped by default), `.gitignore`, `.env.example`, README, `PROGRESS.md`, and `AGENTS.md`. Checking API key access happens **separately and does not block** this phase. It is tracked in `PROGRESS.md`.
 - **Tech/stack:** Python 3.11, FastAPI, Uvicorn, Pydantic v2, pydantic-settings, httpx, Pytest, Ruff, Git.
@@ -107,19 +107,19 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 2 — Financial data (FMP + Python ratios)
 
-- **Status:** Not started
+- **Status:** Done (offline complete; live FMP check pending `FMP_API_KEY`)
 - **Goal:** Fetch a company's profile and annual statements from FMP and compute financial ratios deterministically in Python, exposed through the API.
-- **Work:** **(G2)** Verify FMP endpoints and fields against the docs and one real response per endpoint. Save those responses as fixtures. Then build:
-  - an FMP client (timeouts, retry/backoff on 429/5xx, error mapping: unknown ticker, rate limit, upstream error)
-  - a file cache for raw responses
-  - Pydantic models normalizing the verified fields
-  - a pure-function metrics module
-  - a `ResearchContext` builder: profile + statements + metrics, each with a stable evidence ID (our own scheme, e.g. `fmp:income:<fiscal_year>:<field>`, `metric:<name>:<fiscal_year>`)
-  - API routes.
-- **Tech/stack:** FMP API, httpx, Pydantic, respx (httpx mocking), Pytest, FastAPI.
-- **Metrics (formulas confirmed at G2):** revenue growth YoY, gross margin, operating margin, net margin, operating cash flow, free cash flow (OCF − capex; **TODO verify capex sign in FMP**), FCF margin, debt-to-equity, current ratio, interest coverage, ROE. Zero/missing denominator → `None` with a reason; never guessed.
-- **FMP endpoints (all TODO verify path, params, fields, free-tier availability):** company profile, income statement, balance sheet statement, cash flow statement, symbol search.
-- **Deliverables:** `backend/app/data/fmp_client.py`, `backend/app/data/cache.py`, `backend/app/schemas/financials.py`, `backend/app/analysis/metrics.py`, `backend/app/research/context.py`, `backend/app/api/companies.py`, `backend/tests/fixtures/fmp/*.json`, `backend/tests/test_metrics.py`, `backend/tests/test_fmp_client.py`, `backend/tests/test_context.py`, `backend/tests/test_companies_api.py`.
+- **Work:** **(G2)** Verified FMP `/stable` endpoints and fields against FMP documentation (live verification via `pytest -m live` pending `FMP_API_KEY`). Built:
+  - an FMP client (timeouts, retry/backoff on 429/5xx, error mapping via `app/data/errors.py` and `app/api/errors.py`: unknown ticker → 404, rate limit → 429, missing key → 503, upstream error → 502)
+  - an atomic JSON file cache for raw responses (`backend/.cache/fmp/`, API key excluded from cache keys)
+  - Pydantic models normalizing documented `/stable` fields (`camelCase` → `snake_case`, all value fields optional)
+  - a pure-function metrics module (11 metrics, zero/negative denominators and missing inputs → `None` + `unavailable_reason`)
+  - a `ResearchContext` builder: profile + statements + metrics, each with a stable evidence ID (`fmp:profile:<field>`, `fmp:<income|balance|cashflow>:<fiscal_year>:<field>`, `metric:<name>:<fiscal_year>`)
+  - API routes (`GET /api/companies/search`, `GET /api/companies/{ticker}/financials`).
+- **Tech/stack:** FMP `/stable` API, httpx, Pydantic v2 (>=2.11), respx (httpx mocking), Pytest, FastAPI.
+- **Metrics:** revenue growth YoY, gross margin, operating margin, net margin, operating cash flow, free cash flow (`operating_cash_flow - |capital_expenditure|`, sign-safe; FMP docs show negative capex), FCF margin, debt-to-equity, current ratio, interest coverage (`operating_income / |interest_expense|`), ROE. Zero/negative/missing denominator → `None` with a reason; never guessed.
+- **FMP endpoints (`/stable`, verified against docs; TODO verify live with `pytest -m live`):** `profile`, `income-statement`, `balance-sheet-statement`, `cash-flow-statement`, `search-symbol`.
+- **Deliverables:** `backend/app/data/fmp_client.py`, `backend/app/data/cache.py`, `backend/app/data/errors.py`, `backend/app/schemas/financials.py`, `backend/app/analysis/metrics.py`, `backend/app/research/context.py`, `backend/app/api/companies.py`, `backend/app/api/errors.py`, `backend/tests/fixtures/fmp_synthetic/*.json`, `backend/tests/test_cache.py`, `backend/tests/test_metrics.py`, `backend/tests/test_fmp_client.py`, `backend/tests/test_context.py`, `backend/tests/test_companies_api.py`.
 - **Tasks:**
   1. Verify endpoints/fields; record them in `PROGRESS.md`; save fixtures (AAPL, NVDA, plus one with missing data if available). → **G2**
   2. Pydantic financial models (verified fields only).
@@ -152,7 +152,7 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 - **Tech/stack:** Gemini API via the official Google GenAI Python SDK (**TODO verify** package name, model ID, structured/JSON-schema output support, rate limits), Pydantic, Pytest, FastAPI.
 - **Deliverables:** `backend/app/llm/base.py`, `backend/app/llm/gemini.py`, `backend/app/llm/fake.py`, `backend/app/schemas/agents.py`, `backend/app/research/evidence.py`, `backend/app/agents/financial_analyst.py`, `backend/app/agents/prompts/financial_analyst.md`, `backend/app/api/analysis.py`, `backend/tests/test_financial_analyst.py`, `backend/tests/test_evidence.py`, `backend/tests/test_llm_gemini.py`.
 - **Tasks:**
-  1. Draft schemas + interface + evidence scheme. → **G3**
+  1. Draft agent output schemas + LLM provider interface (building on `ResearchContext` and its evidence-ID scheme from `app/research/context.py`). → **G3**
   2. Fake provider; agent logic tested offline.
   3. Gemini provider (mocked unit test + `live` smoke test).
   4. Evidence resolution check (unknown ID → flagged).
@@ -173,7 +173,7 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 - **Status:** Not started
 - **Goal:** Add news-based market intelligence and a risk assessment grounded in Python-computed risk flags, both returning validated, cited outputs.
 - **Work:** Build:
-  - a Finnhub company-news client (date window, e.g. last 30 days; cap ~20 items; dedupe)
+  - a Finnhub company-news client (reusing `app/data/errors.py`, `app/data/cache.py`, and `app/api/errors.py`; date window, e.g. last 30 days; cap ~20 items; dedupe)
   - `NewsItem` model with evidence IDs (`news:<id-or-hash>`), added to `ResearchContext`
   - deterministic risk flags in Python (e.g. high leverage, low current ratio, negative FCF, declining margins, weak interest coverage). Thresholds are documented heuristics, not advice.
   - Market Intelligence agent: key developments, themes, claims citing news IDs; no price prediction
