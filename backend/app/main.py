@@ -2,7 +2,8 @@ import logging
 
 from fastapi import FastAPI
 
-from app.api import health
+from app.api import companies, health
+from app.api.errors import register_exception_handlers
 from app.config import Settings, get_settings
 
 
@@ -11,6 +12,8 @@ def configure_logging(level: str) -> None:
         level=level.upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    # httpx logs full request URLs at INFO, which would include API keys in query strings.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -19,7 +22,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="FinSight API", version="0.1.0")
     app.state.settings = settings
+    register_exception_handlers(app)
     app.include_router(health.router)
+    app.include_router(companies.router)
     return app
 
 
