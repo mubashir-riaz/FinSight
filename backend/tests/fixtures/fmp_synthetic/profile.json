@@ -1,0 +1,20 @@
+[
+  {
+    "symbol": "TSTC",
+    "companyName": "Synthetic Test Co (fixture, not real data)",
+    "currency": "USD",
+    "exchange": "NASDAQ",
+    "exchangeFullName": "NASDAQ Global Select",
+    "industry": "Software - Application",
+    "sector": "Technology",
+    "country": "US",
+    "description": "Synthetic company used only in offline tests. All numbers are made up.",
+    "website": "https://example.com",
+    "ceo": "Jane Doe",
+    "cik": "0000000000",
+    "marketCap": 5000000000,
+    "price": 50.0,
+    "isEtf": false,
+    "isActivelyTrading": true
+  }
+]
