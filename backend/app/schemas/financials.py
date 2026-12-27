@@ -1,9 +1,9 @@
 """Pydantic models for company financial data and Python-computed metrics.
 
 Provider models mirror FMP `/stable` responses: camelCase keys in the JSON are read into
-snake_case fields here. Only fields shown in FMP's documentation are modeled (checked
-2026-12-26). Every field is optional, so a missing value becomes `None` instead of an error.
-TODO verify field names against a live response with `pytest -m live`.
+snake_case fields here. Every modeled field has been verified against live FMP `/stable`
+responses (2026-12-27). Every value field is optional, so a missing value becomes `None`
+instead of an error.
 """
 
 from typing import Literal
@@ -111,7 +111,7 @@ class CashFlowStatement(FinancialStatement):
     capital_expenditure: float | None = None
     free_cash_flow: float | None = None
     stock_based_compensation: float | None = None
-    dividends_paid: float | None = None
+    net_dividends_paid: float | None = None
 
 
 class CompanyFinancials(BaseModel):

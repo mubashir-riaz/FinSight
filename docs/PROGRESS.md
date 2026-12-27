@@ -32,9 +32,9 @@ Short entries per phase. The plan lives in [PHASES.md](PHASES.md).
 
 ---
 
-## Phase 2 — Financial data (2026-12-26)
+## Phase 2 — Financial data (2026-12-26 – 2026-12-27)
 
-**Status:** Done (offline complete; live FMP verification pending `FMP_API_KEY`).
+**Status:** Done; awaiting user review.
 
 **FMP docs verification (2026-12-26)**
 - Legacy `/api/v3` endpoints were deprecated for accounts created after Aug 31, 2025. Client targets `/stable`: `profile`, `search-symbol`, `income-statement`, `balance-sheet-statement`, `cash-flow-statement`.
@@ -63,5 +63,18 @@ Short entries per phase. The plan lives in [PHASES.md](PHASES.md).
 **Installed versions:** added `respx 0.23.1`; bumped minimum `pydantic>=2.11` in `pyproject.toml`.
 
 **Notes / open items**
-- `.env` is not configured yet, so live FMP verification has not run. Once `FMP_API_KEY` is added to `.env`, run `pytest -m live`, hit `GET /api/companies/AAPL/financials`, and hand-check 3 live metrics against raw AAPL values (and optionally record real AAPL/NVDA fixtures).
-- `PHASES.md` updated to reflect `/stable` FMP paths, added `data/errors.py` and `api/errors.py` (reusable in Phases 3–5), established evidence-ID format in `context.py`, and synthetic fixtures.
+- **Live FMP verification (2026-12-27):**
+  - `pytest -m live` caught that `/stable/cash-flow-statement` uses `netDividendsPaid` (plus `commonDividendsPaid`/`preferredDividendsPaid`) rather than legacy `dividendsPaid`. Updated `CashFlowStatement.net_dividends_paid` and synthetic cash-flow fixture.
+  - Re-ran `pytest -m live` → **2 passed** (`test_live_fmp_fields_match_models`, `test_live_free_cash_flow_matches_fmp`); offline suite → **56 passed**; `ruff check` & `ruff format --check` clean.
+  - Verified live `/stable` returns 5 annual statements (AAPL FY2022–FY2026) with `fiscalYear` populated (`calendarYear` absent).
+  - Live `uvicorn` checks:
+    - `GET /api/companies/AAPL/financials`: returned 5 statements each, 55 metrics, 209 evidence items. Second identical call hit disk cache for all 4 endpoints (`FMP cache hit` in logs).
+    - `GET /api/companies/search?q=AAPL&limit=3`: returned 3 matches (`AAPL: Apple Inc.` first).
+    - `GET /api/companies/ZZZZZZ/financials`: returned `HTTP 404` (`No company found for ticker 'ZZZZZZ' (FMP).`).
+  - Hand-checked AAPL FY2026 live metrics against raw FMP values:
+    - `gross_margin`: `233,602,000,000 / 478,834,000,000 = 0.4878559...` (matches `0.48785591666423017`)
+    - `free_cash_flow`: `145,097,000,000 - |-9,041,000,000| = 136,056,000,000` (exact match with FMP `freeCashFlow`)
+    - `debt_to_equity`: `94,479,000,000 / 112,093,000,000 = 0.8428626...` (matches `0.8428626230005442`)
+    - `current_ratio`: `173,857,000,000 / 169,915,000,000 = 1.0231998...` (matches `1.0231998352117235`)
+    - `interest_coverage`: `None` (`income.interest_expense (FY2026) is zero`) — gracefully marked unavailable.
+- `PHASES.md` updated to mark Phase 2 Done and close the FMP endpoint/field verification items. Finnhub and Gemini keys are still empty and not needed until Phases 3 and 4.

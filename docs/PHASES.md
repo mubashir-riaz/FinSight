@@ -41,8 +41,8 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| FMP free-tier limits (daily call cap, endpoint availability, history depth, US-only symbols) and terms of use | Data gaps, blocked development | Docs state 250 calls/day and 5 years history on free plan; **TODO verify** against live account and ToS. Raw responses cached on disk (`backend/.cache/fmp/`). Offline tests use synthetic fixtures (`tests/fixtures/fmp_synthetic/`). Scope to US tickers. |
-| FMP endpoint paths/fields (legacy `/api/v3` vs `/stable`) | Wrong parsing | Verified against FMP docs: legacy `/api/v3` deprecated for accounts created after Aug 2025; client uses `/stable`. Only documented fields are modeled; missing fields → `None` + `unavailable_reason`. **TODO verify** against live response via `pytest -m live` once `FMP_API_KEY` is set. |
+| FMP free-tier limits (daily call cap, endpoint availability, history depth, US-only symbols) and terms of use | Data gaps, blocked development | Verified live (2026-12-27): 5 annual years returned on `/stable` endpoints (AAPL FY2022–FY2026); free plan documented at 250 calls/day. Raw responses cached on disk (`backend/.cache/fmp/`). Offline tests use synthetic fixtures (`tests/fixtures/fmp_synthetic/`). Scope to US tickers. |
+| FMP endpoint paths/fields (legacy `/api/v3` vs `/stable`) | Wrong parsing | Verified live via `pytest -m live` (2026-12-27): all 5 `/stable` endpoints and every modeled field match live responses (updated `dividendsPaid` → `netDividendsPaid`). Missing fields → `None` + `unavailable_reason`. |
 | Finnhub free-tier limits, news coverage, and ToS for storing/displaying news | Thin news, legal issues | **TODO verify.** Store only headline, source, URL, date, and summary. Link out to the article. Empty news is valid input. |
 | LLM reliability (invalid JSON, hallucinated numbers, rate limits, latency) | Broken runs, false claims | Structured output validated by Pydantic. One retry on validation failure, then a typed error. Numbers come only from the Python-computed context. Fake LLM provider for tests. **TODO verify** Gemini model name, structured-output support, and free-tier rate limits. |
 | Claim verification ("LLM grading LLM") | Weak differentiator | Deterministic checks first: cited evidence ID exists, and numeric claims match computed metrics within tolerance. The LLM judges only qualitative support. Report verdict counts openly. |
@@ -107,9 +107,9 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 2 — Financial data (FMP + Python ratios)
 
-- **Status:** Done (offline complete; live FMP check pending `FMP_API_KEY`)
+- **Status:** Done (awaiting review)
 - **Goal:** Fetch a company's profile and annual statements from FMP and compute financial ratios deterministically in Python, exposed through the API.
-- **Work:** **(G2)** Verified FMP `/stable` endpoints and fields against FMP documentation (live verification via `pytest -m live` pending `FMP_API_KEY`). Built:
+- **Work:** **(G2)** Verified FMP `/stable` endpoints and fields against both docs and live responses (`pytest -m live`). Built:
   - an FMP client (timeouts, retry/backoff on 429/5xx, error mapping via `app/data/errors.py` and `app/api/errors.py`: unknown ticker → 404, rate limit → 429, missing key → 503, upstream error → 502)
   - an atomic JSON file cache for raw responses (`backend/.cache/fmp/`, API key excluded from cache keys)
   - Pydantic models normalizing documented `/stable` fields (`camelCase` → `snake_case`, all value fields optional)
@@ -118,7 +118,7 @@ Strictly sequential in principle: do not start a phase until the previous phase 
   - API routes (`GET /api/companies/search`, `GET /api/companies/{ticker}/financials`).
 - **Tech/stack:** FMP `/stable` API, httpx, Pydantic v2 (>=2.11), respx (httpx mocking), Pytest, FastAPI.
 - **Metrics:** revenue growth YoY, gross margin, operating margin, net margin, operating cash flow, free cash flow (`operating_cash_flow - |capital_expenditure|`, sign-safe; FMP docs show negative capex), FCF margin, debt-to-equity, current ratio, interest coverage (`operating_income / |interest_expense|`), ROE. Zero/negative/missing denominator → `None` with a reason; never guessed.
-- **FMP endpoints (`/stable`, verified against docs; TODO verify live with `pytest -m live`):** `profile`, `income-statement`, `balance-sheet-statement`, `cash-flow-statement`, `search-symbol`.
+- **FMP endpoints (`/stable`, verified live 2026-12-27):** `profile`, `income-statement`, `balance-sheet-statement`, `cash-flow-statement`, `search-symbol`.
 - **Deliverables:** `backend/app/data/fmp_client.py`, `backend/app/data/cache.py`, `backend/app/data/errors.py`, `backend/app/schemas/financials.py`, `backend/app/analysis/metrics.py`, `backend/app/research/context.py`, `backend/app/api/companies.py`, `backend/app/api/errors.py`, `backend/tests/fixtures/fmp_synthetic/*.json`, `backend/tests/test_cache.py`, `backend/tests/test_metrics.py`, `backend/tests/test_fmp_client.py`, `backend/tests/test_context.py`, `backend/tests/test_companies_api.py`.
 - **Tasks:**
   1. Verify endpoints/fields; record them in `PROGRESS.md`; save fixtures (AAPL, NVDA, plus one with missing data if available). → **G2**
