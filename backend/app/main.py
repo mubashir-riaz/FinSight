@@ -2,7 +2,7 @@ import logging
 
 from fastapi import FastAPI
 
-from app.api import companies, health
+from app.api import analysis, companies, health
 from app.api.errors import register_exception_handlers
 from app.config import Settings, get_settings
 
@@ -25,6 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(app)
     app.include_router(health.router)
     app.include_router(companies.router)
+    app.include_router(analysis.router)
     return app
 
 

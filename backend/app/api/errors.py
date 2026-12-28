@@ -5,8 +5,10 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from app.agents.errors import AgentError
 from app.config import MissingApiKeyError
 from app.data.errors import DataSourceError, RateLimitError, TickerNotFoundError, UpstreamError
+from app.llm.base import LLMError, LLMRateLimitError
 
 logger = logging.getLogger(__name__)
 
@@ -15,8 +17,11 @@ ERROR_STATUS: tuple[tuple[type[Exception], int], ...] = (
     (MissingApiKeyError, 503),
     (TickerNotFoundError, 404),
     (RateLimitError, 429),
+    (LLMRateLimitError, 429),
     (UpstreamError, 502),
     (DataSourceError, 502),
+    (LLMError, 502),
+    (AgentError, 502),
 )
 
 
