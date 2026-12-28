@@ -34,7 +34,7 @@ Short entries per phase. The plan lives in [PHASES.md](PHASES.md).
 
 ## Phase 2 — Financial data (2026-12-26 – 2026-12-27)
 
-**Status:** Done; awaiting user review.
+**Status:** Done.
 
 **FMP docs verification (2026-12-26)**
 - Legacy `/api/v3` endpoints were deprecated for accounts created after Aug 31, 2025. Client targets `/stable`: `profile`, `search-symbol`, `income-statement`, `balance-sheet-statement`, `cash-flow-statement`.
@@ -78,3 +78,40 @@ Short entries per phase. The plan lives in [PHASES.md](PHASES.md).
     - `current_ratio`: `173,857,000,000 / 169,915,000,000 = 1.0231998...` (matches `1.0231998352117235`)
     - `interest_coverage`: `None` (`income.interest_expense (FY2026) is zero`) — gracefully marked unavailable.
 - `PHASES.md` updated to mark Phase 2 Done and close the FMP endpoint/field verification items. Finnhub and Gemini keys are still empty and not needed until Phases 3 and 4.
+
+---
+
+## Phase 3 — First AI agent: Financial Analyst (2026-12-28)
+
+**Status:** Done; awaiting user review.
+
+**SDK verification (2026-12-28)**
+- Installed official `google-genai 3.12.0`.
+- Verified `types.HttpOptions.timeout` uses milliseconds, `types.GenerateContentConfig(response_mime_type="application/json", response_schema=FinancialAnalysis, system_instruction=..., temperature=...)` converts `FinancialAnalysis` (including nested `Claim`, `Literal`, and optional fields) cleanly via `_transformers.t_schema`, and `client.aio.models.generate_content` + `client.aio.aclose()` are supported.
+
+**Built**
+- `app/config.py`: added `gemini_model` (default `gemini-3.5-flash-lite`), `gemini_timeout_seconds`, `gemini_max_retries`, `gemini_temperature`. `GEMINI_API_KEY` remains optional at startup.
+- `app/llm/base.py`: `LLMProvider` abstract interface (`generate_structured`, `aclose`, async context manager) and typed errors (`LLMError`, `LLMRateLimitError`, `LLMOutputError`, `LLMUpstreamError`).
+- `app/llm/fake.py`: `FakeLLMProvider` supporting scripted responses/factories and recording every call for prompt assertions.
+- `app/llm/gemini.py`: `GeminiLLMProvider` wrapping `google-genai` async structured output with retries/exponential backoff on 429/5xx/timeouts, API key redaction, explicit Pydantic validation, and clean error mapping.
+- `app/schemas/agents.py`: `Claim`, `FinancialAnalysis`, `EvidenceCheckResult`, `FinancialAnalysisResponse`, and `EDUCATIONAL_DISCLAIMER`.
+- `app/research/evidence.py`: deterministic `check_claims_evidence` (flags unknown IDs, unavailable `value=None` IDs, and missing evidence) and `resolve_cited_evidence`.
+- `app/agents/errors.py`: typed `AgentError` reusable across all agents.
+- `app/agents/prompts/financial_analyst.md` & `app/agents/financial_analyst.py`: strict evidence-only system prompt, compact `format_financial_context` serializer (profile + key statement lines + Python metrics with `[evidence_id]` tags), one validation retry on `LLMOutputError`, and deterministic evidence-ID checking.
+- `app/api/analysis.py`, `app/api/errors.py`, `app/main.py`: `POST /api/analysis/financial/{ticker}` route plus HTTP error mappings (`LLMRateLimitError` → 429, `LLMError`/`AgentError` → 502, `MissingApiKeyError` → 503).
+- Tests: `test_evidence.py`, `test_llm_gemini.py` (mocked SDK + `@pytest.mark.live` smoke test), `test_financial_analyst.py` (fake LLM, retry/failure paths, prompt checks, API endpoint tests, `@pytest.mark.live` AAPL check).
+
+**Verified**
+- `pytest` (offline): **77 passed**, 4 live tests deselected by default.
+- `ruff check .` and `ruff format --check .`: clean across all 43 files.
+- Live `uvicorn` smoke test without `GEMINI_API_KEY`: `/health` → `200 {"status":"ok"}`, `/openapi.json` lists `/api/analysis/financial/{ticker}`, `POST /api/analysis/financial/AAPL` → `503` naming `GEMINI_API_KEY`.
+
+**Installed versions:** added `google-genai 3.12.0`.
+
+**Notes / open items**
+- **Live Gemini verification (2026-12-28):**
+  - Initial live test caught that `models/gemini-2.5-flash` returns HTTP 404 for new API users (Google's response recommended `models/gemini-3.5-flash-lite`). Checked available account models: `gemini-3.5-flash-lite` succeeded cleanly, while `gemini-3.5-flash` timed out (HTTP 504). Updated default model to `gemini-3.5-flash-lite` in `config.py` and `llm/gemini.py`.
+  - `pytest -m live -k "gemini or financial_analyst"` → **2 passed** (`test_gemini_live_smoke`, `test_financial_analyst_live_aapl`).
+  - Live `POST /api/analysis/financial/AAPL` (10.0s): valid `FinancialAnalysis`, **9/9 claims resolved** (`all_resolved=True`, 0 unknown, 0 unavailable), all 9 numeric values matched context evidence (e.g. FY2026 revenue `478.834B`, gross margin `0.487856`, net margin `0.276035`, FCF `136.056B`, D/E `0.8429`).
+  - Live `POST /api/analysis/financial/NVDA` (10.8s): valid `FinancialAnalysis`, **12/12 claims resolved** (`all_resolved=True`, 0 unknown, 0 unavailable), all 12 numeric values matched context evidence (e.g. FY2026 revenue `215.938B`, revenue growth `0.654735`, gross margin `0.710681`, FCF `96.676B`, D/E `0.0726`, interest coverage `503.4247`).
+- `PHASES.md` updated to mark Phase 3 Done and record `gemini-3.5-flash-lite` as the verified model. Finnhub key is still empty and not needed until Phase 4.

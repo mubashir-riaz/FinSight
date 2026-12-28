@@ -25,6 +25,7 @@ uvicorn app.main:app --reload
 - `GET /health` — health check (works with no API keys)
 - `GET /api/companies/search?q=<query>&limit=10` — search tickers via FMP
 - `GET /api/companies/{ticker}/financials` — company profile, annual statements, Python-computed metrics, and evidence IDs (requires `FMP_API_KEY`)
+- `POST /api/analysis/financial/{ticker}` — Financial Analyst agent structured analysis with evidence-ID verification (requires `FMP_API_KEY` and `GEMINI_API_KEY`)
 
 ## Tests and lint
 

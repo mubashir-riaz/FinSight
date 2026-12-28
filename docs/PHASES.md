@@ -44,7 +44,7 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 | FMP free-tier limits (daily call cap, endpoint availability, history depth, US-only symbols) and terms of use | Data gaps, blocked development | Verified live (2026-12-27): 5 annual years returned on `/stable` endpoints (AAPL FY2022–FY2026); free plan documented at 250 calls/day. Raw responses cached on disk (`backend/.cache/fmp/`). Offline tests use synthetic fixtures (`tests/fixtures/fmp_synthetic/`). Scope to US tickers. |
 | FMP endpoint paths/fields (legacy `/api/v3` vs `/stable`) | Wrong parsing | Verified live via `pytest -m live` (2026-12-27): all 5 `/stable` endpoints and every modeled field match live responses (updated `dividendsPaid` → `netDividendsPaid`). Missing fields → `None` + `unavailable_reason`. |
 | Finnhub free-tier limits, news coverage, and ToS for storing/displaying news | Thin news, legal issues | **TODO verify.** Store only headline, source, URL, date, and summary. Link out to the article. Empty news is valid input. |
-| LLM reliability (invalid JSON, hallucinated numbers, rate limits, latency) | Broken runs, false claims | Structured output validated by Pydantic. One retry on validation failure, then a typed error. Numbers come only from the Python-computed context. Fake LLM provider for tests. **TODO verify** Gemini model name, structured-output support, and free-tier rate limits. |
+| LLM reliability (invalid JSON, hallucinated numbers, rate limits, latency) | Broken runs, false claims | Verified live (2026-12-28): `google-genai 3.12.0` + `gemini-3.5-flash-lite` (`gemini-2.5-flash` deprecated for new API users; `gemini-3.5-flash` hit 504 timeout). Structured output via `response_schema` validated by Pydantic; one validation retry, then typed `AgentError`. Numbers come only from Python-computed context. `FakeLLMProvider` for offline tests. |
 | Claim verification ("LLM grading LLM") | Weak differentiator | Deterministic checks first: cited evidence ID exists, and numeric claims match computed metrics within tolerance. The LLM judges only qualitative support. Report verdict counts openly. |
 | LangGraph API changes | Rework | **TODO verify** the current `StateGraph` API and pin the version. Keep the graph linear plus one fan-out. Keep node logic in plain functions so it is testable without LangGraph. |
 | Timeline (solo, 1–1.5 months) | Unfinished project | MVP cuts below. 3-day buffer. Approval gates catch drift early. No new features after Phase 5 starts. |
@@ -107,7 +107,7 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 2 — Financial data (FMP + Python ratios)
 
-- **Status:** Done (awaiting review)
+- **Status:** Done
 - **Goal:** Fetch a company's profile and annual statements from FMP and compute financial ratios deterministically in Python, exposed through the API.
 - **Work:** **(G2)** Verified FMP `/stable` endpoints and fields against both docs and live responses (`pytest -m live`). Built:
   - an FMP client (timeouts, retry/backoff on 429/5xx, error mapping via `app/data/errors.py` and `app/api/errors.py`: unknown ticker → 404, rate limit → 429, missing key → 503, upstream error → 502)
@@ -139,18 +139,18 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 3 — First AI agent (Financial Analyst)
 
-- **Status:** Not started
+- **Status:** Done (awaiting review)
 - **Goal:** A Financial Analyst agent that turns `ResearchContext` into a Pydantic-validated, evidence-cited analysis using Gemini behind a provider interface.
-- **Work:** **(G3)** Define the schemas and the provider interface. Build:
-  - an `LLMProvider` interface (`generate_structured(prompt, schema) -> model`)
-  - a Gemini implementation and a fake provider for tests
-  - shared agent schemas: `Claim {text, claim_type: numeric|qualitative, value?, metric?, evidence_ids[]}`, `FinancialAnalysis {summary, revenue, profitability, cash_flow, debt, claims[]}`
-  - a prompt template that injects only context data and instructs "cite evidence IDs, use only provided numbers"
-  - validation with one retry, then a typed `AgentError`
-  - a deterministic evidence-ID resolution check
-  - a dev route.
-- **Tech/stack:** Gemini API via the official Google GenAI Python SDK (**TODO verify** package name, model ID, structured/JSON-schema output support, rate limits), Pydantic, Pytest, FastAPI.
-- **Deliverables:** `backend/app/llm/base.py`, `backend/app/llm/gemini.py`, `backend/app/llm/fake.py`, `backend/app/schemas/agents.py`, `backend/app/research/evidence.py`, `backend/app/agents/financial_analyst.py`, `backend/app/agents/prompts/financial_analyst.md`, `backend/app/api/analysis.py`, `backend/tests/test_financial_analyst.py`, `backend/tests/test_evidence.py`, `backend/tests/test_llm_gemini.py`.
+- **Work:** **(G3)** Built:
+  - `LLMProvider` interface (`generate_structured(prompt, schema, *, system_instruction=None) -> model`) and typed errors (`LLMError`, `LLMRateLimitError`, `LLMOutputError`, `LLMUpstreamError`)
+  - `GeminiLLMProvider` using `google-genai` (`client.aio.models.generate_content` with `response_mime_type="application/json"` and `response_schema=schema`, retries on 429/5xx/timeouts, key redaction) and `FakeLLMProvider` for offline tests
+  - shared agent schemas (`Claim`, `FinancialAnalysis`, `EvidenceCheckResult`, `FinancialAnalysisResponse`) and `AgentError` (`app/agents/errors.py`, reusable in Phases 4–5)
+  - prompt template (`app/agents/prompts/financial_analyst.md`) and compact context serializer (`format_financial_context`) injecting only profile fields, key statement lines, and Python-computed metrics with exact evidence IDs
+  - validation with one retry on `LLMOutputError`, then typed `AgentError` (mapped cleanly in `app/api/errors.py`: 429 on rate limit, 502 on output/upstream/agent error, 503 on missing key)
+  - deterministic evidence-ID resolution check (`app/research/evidence.py`) flagging unknown and unavailable evidence IDs
+  - dev route `POST /api/analysis/financial/{ticker}`.
+- **Tech/stack:** Gemini API via official `google-genai` Python SDK (`3.12.0`, default model `gemini-3.5-flash-lite`, verified live 2026-12-28), Pydantic v2, Pytest, FastAPI.
+- **Deliverables:** `backend/app/llm/base.py`, `backend/app/llm/gemini.py`, `backend/app/llm/fake.py`, `backend/app/schemas/agents.py`, `backend/app/research/evidence.py`, `backend/app/agents/errors.py`, `backend/app/agents/financial_analyst.py`, `backend/app/agents/prompts/financial_analyst.md`, `backend/app/api/analysis.py`, `backend/tests/test_financial_analyst.py`, `backend/tests/test_evidence.py`, `backend/tests/test_llm_gemini.py`.
 - **Tasks:**
   1. Draft agent output schemas + LLM provider interface (building on `ResearchContext` and its evidence-ID scheme from `app/research/context.py`). → **G3**
   2. Fake provider; agent logic tested offline.
