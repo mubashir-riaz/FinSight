@@ -55,6 +55,12 @@ class Settings(BaseSettings):
     cache_dir: Path = REPO_ROOT / "backend" / ".cache"
     cache_ttl_seconds: int = 86_400
 
+    # Google Gemini LLM provider (used when agents run; GEMINI_API_KEY validated on use).
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_timeout_seconds: float = Field(default=30.0, gt=0)
+    gemini_max_retries: int = Field(default=2, ge=0, le=5)
+    gemini_temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+
     def require_key(self, name: ApiKeyName) -> str:
         """Return the API key value, or raise `MissingApiKeyError` if it is unset or blank."""
         value: SecretStr | None = getattr(self, name)
