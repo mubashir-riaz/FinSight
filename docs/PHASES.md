@@ -43,7 +43,7 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 |------|--------|------------|
 | FMP free-tier limits (daily call cap, endpoint availability, history depth, US-only symbols) and terms of use | Data gaps, blocked development | Verified live (2026-12-27): 5 annual years returned on `/stable` endpoints (AAPL FY2022–FY2026); free plan documented at 250 calls/day. Raw responses cached on disk (`backend/.cache/fmp/`). Offline tests use synthetic fixtures (`tests/fixtures/fmp_synthetic/`). Scope to US tickers. |
 | FMP endpoint paths/fields (legacy `/api/v3` vs `/stable`) | Wrong parsing | Verified live via `pytest -m live` (2026-12-27): all 5 `/stable` endpoints and every modeled field match live responses (updated `dividendsPaid` → `netDividendsPaid`). Missing fields → `None` + `unavailable_reason`. |
-| Finnhub free-tier limits, news coverage, and ToS for storing/displaying news | Thin news, legal issues | **TODO verify.** Store only headline, source, URL, date, and summary. Link out to the article. Empty news is valid input. |
+| Finnhub free-tier limits, news coverage, and ToS for storing/displaying news | Thin news, legal issues | Verified live (2026-12-28): `/api/v1/company-news` with `X-Finnhub-Token` header returns up to 250 articles (capped at 20 deduplicated items) and `[]` when empty. Stores only headline, source, URL, published date, and clipped summary; links out to original URL. Empty news returns a valid output without calling the LLM. |
 | LLM reliability (invalid JSON, hallucinated numbers, rate limits, latency) | Broken runs, false claims | Verified live (2026-12-28): `google-genai 3.12.0` + `gemini-3.5-flash-lite` (`gemini-2.5-flash` deprecated for new API users; `gemini-3.5-flash` hit 504 timeout). Structured output via `response_schema` validated by Pydantic; one validation retry, then typed `AgentError`. Numbers come only from Python-computed context. `FakeLLMProvider` for offline tests. |
 | Claim verification ("LLM grading LLM") | Weak differentiator | Deterministic checks first: cited evidence ID exists, and numeric claims match computed metrics within tolerance. The LLM judges only qualitative support. Report verdict counts openly. |
 | LangGraph API changes | Rework | **TODO verify** the current `StateGraph` API and pin the version. Keep the graph linear plus one fan-out. Keep node logic in plain functions so it is testable without LangGraph. |
@@ -139,7 +139,7 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 3 — First AI agent (Financial Analyst)
 
-- **Status:** Done (awaiting review)
+- **Status:** Done
 - **Goal:** A Financial Analyst agent that turns `ResearchContext` into a Pydantic-validated, evidence-cited analysis using Gemini behind a provider interface.
 - **Work:** **(G3)** Built:
   - `LLMProvider` interface (`generate_structured(prompt, schema, *, system_instruction=None) -> model`) and typed errors (`LLMError`, `LLMRateLimitError`, `LLMOutputError`, `LLMUpstreamError`)
@@ -170,17 +170,18 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 4 — Market Intelligence + Risk Analyst agents
 
-- **Status:** Not started
+- **Status:** Done (awaiting review)
 - **Goal:** Add news-based market intelligence and a risk assessment grounded in Python-computed risk flags, both returning validated, cited outputs.
-- **Work:** Build:
-  - a Finnhub company-news client (reusing `app/data/errors.py`, `app/data/cache.py`, and `app/api/errors.py`; date window, e.g. last 30 days; cap ~20 items; dedupe)
-  - `NewsItem` model with evidence IDs (`news:<id-or-hash>`), added to `ResearchContext`
-  - deterministic risk flags in Python (e.g. high leverage, low current ratio, negative FCF, declining margins, weak interest coverage). Thresholds are documented heuristics, not advice.
-  - Market Intelligence agent: key developments, themes, claims citing news IDs; no price prediction
-  - Risk Analyst agent: `RiskItem {category: financial|business|market, severity: low|medium|high, description, evidence_ids[]}` using flags + news.
+- **Work:** Built:
+  - `FinnhubClient` (`/api/v1/company-news` with `X-Finnhub-Token` header, disk cache under `backend/.cache/finnhub/`, retries on 429/5xx, 30-day window, cap 20 deduplicated items)
+  - `NewsItem` model with stable evidence IDs (`news:<id>` or `news:<hash>`) and URL/headline/ID deduplication, added to `ResearchContext`
+  - deterministic Python risk flags (`app/analysis/risk_flags.py`: negative equity, high leverage, low current ratio, negative FCF, weak interest coverage, negative net margin, declining revenue, operating margin compression) with documented heuristic thresholds and `risk_flag:<code>:<fy>` evidence IDs in `ResearchContext`
+  - Market Intelligence agent (`app/agents/market_intelligence.py`): key developments, themes, claims citing news IDs; returns a valid empty-news output directly without calling the LLM when no news is available
+  - Risk Analyst agent (`app/agents/risk_analyst.py`): `RiskItem` (`financial|business|market`, `low|medium|high`, `backed_by_flag`, `evidence_ids`) using Python flags + latest metrics + news; deterministically enforces that every high-severity financial risk cites a Python `risk_flag:*` (retries once on violation, then raises `AgentError`)
+  - dev routes: `POST /api/analysis/market/{ticker}` and `POST /api/analysis/risk/{ticker}`.
   - SEC EDGAR deferred to Phase 7 as a stretch goal.
-- **Tech/stack:** Finnhub API (**TODO verify** company-news endpoint, params, fields, free-tier limits, ToS), httpx, respx, Pydantic, Gemini provider, Pytest.
-- **Deliverables:** `backend/app/data/finnhub_client.py`, `backend/app/schemas/news.py`, `backend/app/analysis/risk_flags.py`, `backend/app/agents/market_intelligence.py`, `backend/app/agents/risk_analyst.py`, `backend/app/agents/prompts/market_intelligence.md`, `backend/app/agents/prompts/risk_analyst.md`, `backend/tests/fixtures/finnhub/*.json`, `backend/tests/test_finnhub_client.py`, `backend/tests/test_risk_flags.py`, `backend/tests/test_market_intelligence.py`, `backend/tests/test_risk_analyst.py`.
+- **Tech/stack:** Finnhub API (`/api/v1/company-news`, verified live 2026-12-28), httpx, respx, Pydantic v2, Gemini provider (`gemini-3.5-flash-lite`), Pytest, FastAPI.
+- **Deliverables:** `backend/app/data/finnhub_client.py`, `backend/app/schemas/news.py`, `backend/app/analysis/risk_flags.py`, `backend/app/research/context.py` (extended with `news` & `risk_flags`), `backend/app/research/evidence.py` (generalized ID checks), `backend/app/schemas/agents.py` (Market & Risk models), `backend/app/agents/market_intelligence.py`, `backend/app/agents/risk_analyst.py`, `backend/app/agents/prompts/market_intelligence.md`, `backend/app/agents/prompts/risk_analyst.md`, `backend/app/api/analysis.py` (market & risk routes), `backend/tests/fixtures/finnhub/company_news.json`, `backend/tests/test_finnhub_client.py`, `backend/tests/test_risk_flags.py`, `backend/tests/test_market_intelligence.py`, `backend/tests/test_risk_analyst.py`.
 - **Tasks:**
   1. Verify the Finnhub endpoint/fields; save fixtures.
   2. Client + news normalization + dedupe + tests.

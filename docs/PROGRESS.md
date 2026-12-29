@@ -83,7 +83,7 @@ Short entries per phase. The plan lives in [PHASES.md](PHASES.md).
 
 ## Phase 3 — First AI agent: Financial Analyst (2026-12-28)
 
-**Status:** Done; awaiting user review.
+**Status:** Done.
 
 **SDK verification (2026-12-28)**
 - Installed official `google-genai 3.12.0`.
@@ -115,3 +115,36 @@ Short entries per phase. The plan lives in [PHASES.md](PHASES.md).
   - Live `POST /api/analysis/financial/AAPL` (10.0s): valid `FinancialAnalysis`, **9/9 claims resolved** (`all_resolved=True`, 0 unknown, 0 unavailable), all 9 numeric values matched context evidence (e.g. FY2026 revenue `478.834B`, gross margin `0.487856`, net margin `0.276035`, FCF `136.056B`, D/E `0.8429`).
   - Live `POST /api/analysis/financial/NVDA` (10.8s): valid `FinancialAnalysis`, **12/12 claims resolved** (`all_resolved=True`, 0 unknown, 0 unavailable), all 12 numeric values matched context evidence (e.g. FY2026 revenue `215.938B`, revenue growth `0.654735`, gross margin `0.710681`, FCF `96.676B`, D/E `0.0726`, interest coverage `503.4247`).
 - `PHASES.md` updated to mark Phase 3 Done and record `gemini-3.5-flash-lite` as the verified model. Finnhub key is still empty and not needed until Phase 4.
+
+---
+
+## Phase 4 — Market Intelligence + Risk Analyst agents (2026-12-28)
+
+**Status:** Done; awaiting user review.
+
+**Finnhub live verification (2026-12-28)**
+- Verified `GET https://finnhub.io/api/v1/company-news` with `X-Finnhub-Token` header auth (keeps token out of URLs and logs).
+- Confirmed live fields: `category`, `datetime` (Unix seconds), `headline`, `id` (int), `image`, `related`, `source`, `summary`, `url`. Unknown/no-news symbols (`ZZZZZZ`) return HTTP 200 `[]`.
+- Stored fields limited to `article_id`, `headline`, `source`, `url`, `published_at` (UTC), and clipped `summary` (500 chars max).
+
+**Built**
+- `app/config.py`: added Finnhub settings (`finnhub_base_url`, timeout, retries, `finnhub_news_days=30`, `finnhub_news_limit=20`). `FINNHUB_API_KEY` remains optional at startup.
+- `app/schemas/news.py`: `NewsItem`, `make_news_evidence_id` (`news:<id>` or 12-char hash fallback), and `normalize_and_dedupe_news` (newest-first, dedupes by ID, URL, and normalized headline, caps at limit).
+- `app/data/finnhub_client.py`: async `FinnhubClient` with `X-Finnhub-Token` auth, disk cache (`backend/.cache/finnhub/`), retries/backoff on 429/5xx, error mapping, and key redaction.
+- `app/analysis/risk_flags.py`: 8 deterministic Python heuristic risk flags (`negative_equity`, `high_leverage`, `low_current_ratio`, `negative_free_cash_flow`, `weak_interest_coverage`, `negative_net_margin`, `declining_revenue`, `margin_compression`), skipping missing metrics cleanly and stating sector limitations.
+- `app/research/context.py` & `app/research/evidence.py`: extended `ResearchContext` with `news` and `risk_flags` plus `news:*` and `risk_flag:<code>:<fy>` evidence items (carrying `url`/`published_at` on news items); added generalized `check_evidence_references` and `resolve_evidence_ids`.
+- `app/schemas/agents.py`: added `MarketDevelopment`, `MarketIntelligence`, `MarketIntelligenceResponse`, `RiskItem`, `RiskAnalysis`, `RiskAnalysisResponse` (all verified with `google-genai`'s `t_schema`).
+- `app/agents/market_intelligence.py` & `prompts/market_intelligence.md`: news-grounded Market Intelligence agent; returns a clean empty-news output without calling the LLM when `context.news` is empty.
+- `app/agents/risk_analyst.py` & `prompts/risk_analyst.md`: Risk Analyst agent grounded in Python flags + latest metrics + news; deterministically verifies every high-severity financial risk is backed by a Python `risk_flag:*` (retries once on violation, then raises `AgentError`).
+- `app/api/analysis.py`: added `POST /api/analysis/market/{ticker}` and `POST /api/analysis/risk/{ticker}`.
+- Fixtures & tests: `tests/fixtures/finnhub/company_news.json`, `test_finnhub_client.py`, `test_risk_flags.py`, `test_market_intelligence.py`, `test_risk_analyst.py`.
+
+**Verified**
+- `pytest` (offline): **104 passed**, 7 live tests deselected by default.
+- `ruff check .` & `ruff format --check .`: clean across all 54 files.
+- `pytest -m live -k "finnhub or market or risk"`: **3 passed** (`test_live_finnhub_company_news_fields`, `test_market_intelligence_live_aapl`, `test_risk_analyst_live_aapl`).
+- Live `uvicorn` checks on `AAPL` and `NVDA`:
+  - `POST /api/analysis/market/AAPL` & `NVDA`: 20 deduplicated articles each, `all_resolved=True`, 0 unknown IDs.
+  - `POST /api/analysis/risk/AAPL`: Python flag `low_current_ratio(medium)` cited (`risk_flag:low_current_ratio:2026`), `all_resolved=True`, 0 unbacked high financial risks.
+  - `POST /api/analysis/risk/NVDA`: Python flag `margin_compression(medium)` cited (`risk_flag:margin_compression:2026`), `all_resolved=True`, 0 unbacked high financial risks.
+- `PHASES.md` updated to mark Phase 4 Done and close Finnhub TODOs.
