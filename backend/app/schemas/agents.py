@@ -4,9 +4,13 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.analysis.risk_flags import RiskFlag
 from app.research.context import EvidenceItem
 
 ClaimType = Literal["numeric", "qualitative"]
+NewsSentiment = Literal["positive", "neutral", "negative", "mixed"]
+RiskCategory = Literal["financial", "business", "market"]
+RiskSeverity = Literal["low", "medium", "high"]
 
 EDUCATIONAL_DISCLAIMER = (
     "Educational research analysis only. Not financial advice, a stock-price prediction, "
@@ -98,6 +102,128 @@ class FinancialAnalysisResponse(BaseModel):
     company_name: str | None
     reported_currency: str | None
     analysis: FinancialAnalysis
+    evidence_check: EvidenceCheckResult
+    cited_evidence: list[EvidenceItem]
+    disclaimer: str = EDUCATIONAL_DISCLAIMER
+
+
+class MarketDevelopment(BaseModel):
+    """A concrete recent company development grounded in news evidence."""
+
+    title: str = Field(min_length=1, description="Short title of the development.")
+    summary: str = Field(
+        min_length=1,
+        description="Objective description grounded strictly in the cited news items.",
+    )
+    sentiment: NewsSentiment = Field(
+        description="Tone of the news coverage: positive, neutral, negative, or mixed."
+    )
+    evidence_ids: list[str] = Field(
+        min_length=1,
+        description="Exact news evidence IDs (e.g. 'news:12345') backing this development.",
+    )
+
+
+class MarketIntelligence(BaseModel):
+    """Structured output produced by the Market Intelligence agent."""
+
+    summary: str = Field(
+        min_length=1,
+        description="Balanced overview of recent news and company developments.",
+    )
+    themes: list[str] = Field(
+        default_factory=list,
+        description="Key recurring themes across recent coverage (empty if no news).",
+    )
+    developments: list[MarketDevelopment] = Field(
+        default_factory=list,
+        description="Key recent developments citing news evidence IDs (empty if no news).",
+    )
+    claims: list[Claim] = Field(
+        default_factory=list,
+        description="Factual claims grounded in the provided news evidence IDs.",
+    )
+    news_coverage_note: str | None = Field(
+        default=None,
+        description="Note on news volume, recency, or lack of recent articles.",
+    )
+
+
+class MarketIntelligenceResponse(BaseModel):
+    """HTTP response returned by the market intelligence endpoint."""
+
+    ticker: str
+    company_name: str | None
+    news_count: int
+    analysis: MarketIntelligence
+    evidence_check: EvidenceCheckResult
+    cited_evidence: list[EvidenceItem]
+    disclaimer: str = EDUCATIONAL_DISCLAIMER
+
+
+class RiskItem(BaseModel):
+    """One categorized, evidence-cited company risk identified by the Risk Analyst."""
+
+    category: RiskCategory = Field(
+        description="Risk category: 'financial', 'business', or 'market'."
+    )
+    severity: RiskSeverity = Field(
+        description=(
+            "Risk severity: 'low', 'medium', or 'high'. A 'financial' risk with 'high' severity "
+            "MUST be backed by a Python-computed risk flag in the provided context."
+        )
+    )
+    title: str = Field(min_length=1, description="Short title describing the risk.")
+    description: str = Field(
+        min_length=1,
+        description="Factual explanation of the risk and why it matters.",
+    )
+    backed_by_flag: str | None = Field(
+        default=None,
+        description="Exact Python risk flag code (e.g. 'high_leverage') if backed by a flag.",
+    )
+    evidence_ids: list[str] = Field(
+        min_length=1,
+        description=(
+            "Exact evidence IDs (risk_flag:*, metric:*, fmp:*, or news:*) backing this risk."
+        ),
+    )
+
+
+class RiskAnalysis(BaseModel):
+    """Structured output produced by the Risk Analyst agent."""
+
+    summary: str = Field(
+        min_length=1,
+        description="Balanced overview of the company's key financial, business, and market risks.",
+    )
+    overall_risk_level: RiskSeverity = Field(
+        description="Overall risk assessment grounded in the identified risks and flags."
+    )
+    risks: list[RiskItem] = Field(
+        default_factory=list,
+        description="Specific risks categorized into financial, business, or market.",
+    )
+    claims: list[Claim] = Field(
+        default_factory=list,
+        description="Key factual claims backing the risk assessment, citing valid evidence IDs.",
+    )
+    methodology_note: str = Field(
+        min_length=1,
+        description=(
+            "Brief note stating that automated financial risk flags use general heuristic "
+            "thresholds that vary by sector and are not investment advice."
+        ),
+    )
+
+
+class RiskAnalysisResponse(BaseModel):
+    """HTTP response returned by the risk analysis endpoint."""
+
+    ticker: str
+    company_name: str | None
+    risk_flags: list[RiskFlag]
+    analysis: RiskAnalysis
     evidence_check: EvidenceCheckResult
     cited_evidence: list[EvidenceItem]
     disclaimer: str = EDUCATIONAL_DISCLAIMER
