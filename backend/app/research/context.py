@@ -4,6 +4,8 @@ Every fact an agent may cite has a stable evidence ID:
     fmp:profile:<field>                           company profile field
     fmp:<income|balance|cashflow>:<fy>:<field>    annual statement value
     metric:<name>:<fy>                            metric computed in Python
+    news:<id-or-hash>                             company news article (Finnhub)
+    risk_flag:<code>:<fy>                         deterministic risk flag computed in Python
 Field names are the snake_case names used by the API responses (e.g. `gross_profit`).
 """
 
@@ -14,6 +16,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from app.analysis.metrics import METRIC_LABELS, compute_metrics, index_by_fiscal_year
+from app.analysis.risk_flags import RiskFlag, compute_risk_flags, risk_flag_evidence_id
 from app.data.fmp_client import (
     BALANCE_ENDPOINT,
     CASH_FLOW_ENDPOINT,
@@ -27,6 +30,7 @@ from app.schemas.financials import (
     MetricValue,
     StatementKind,
 )
+from app.schemas.news import NewsItem
 
 PROFILE_EVIDENCE_FIELDS = (
     "company_name",
@@ -66,12 +70,14 @@ def metric_evidence_id(name: str, fiscal_year: str) -> str:
 
 class EvidenceItem(BaseModel):
     id: str
-    kind: Literal["profile", "statement", "metric"]
+    kind: Literal["profile", "statement", "metric", "news", "risk_flag"]
     label: str
     value: float | str | None
     unit: str | None = None
     fiscal_year: str | None = None
     source: str
+    url: str | None = None
+    published_at: datetime | None = None
     derived_from: list[str] = Field(default_factory=list)
     unavailable_reason: str | None = None
 
@@ -85,6 +91,8 @@ class ResearchContext(BaseModel):
     generated_at: datetime
     financials: CompanyFinancials
     metrics: list[MetricValue]
+    news: list[NewsItem] = Field(default_factory=list)
+    risk_flags: list[RiskFlag] = Field(default_factory=list)
     evidence: list[EvidenceItem]
 
     @model_validator(mode="after")
@@ -171,10 +179,45 @@ def _metric_evidence(metrics: list[MetricValue], currency: str | None) -> list[E
     ]
 
 
+def _news_evidence(news: list[NewsItem]) -> list[EvidenceItem]:
+    return [
+        EvidenceItem(
+            id=item.evidence_id,
+            kind="news",
+            label=item.headline,
+            value=item.summary or item.headline,
+            source=f"Finnhub ({item.source})",
+            url=item.url or None,
+            published_at=item.published_at,
+        )
+        for item in news
+    ]
+
+
+def _risk_flag_evidence(risk_flags: list[RiskFlag]) -> list[EvidenceItem]:
+    return [
+        EvidenceItem(
+            id=risk_flag_evidence_id(flag.code, flag.fiscal_year),
+            kind="risk_flag",
+            label=flag.title,
+            value=flag.summary,
+            fiscal_year=flag.fiscal_year,
+            source=f"Computed in Python ({flag.severity} risk flag)",
+            derived_from=list(flag.evidence_ids),
+        )
+        for flag in risk_flags
+    ]
+
+
 def build_research_context(
-    financials: CompanyFinancials, *, generated_at: datetime | None = None
+    financials: CompanyFinancials,
+    *,
+    news: list[NewsItem] | None = None,
+    generated_at: datetime | None = None,
 ) -> ResearchContext:
+    news_items = list(news) if news is not None else []
     metrics = compute_metrics(financials)
+    risk_flags = compute_risk_flags(financials, metrics)
     latest_income = financials.income_statements[0] if financials.income_statements else None
     currency = latest_income.reported_currency if latest_income else None
 
@@ -184,6 +227,8 @@ def build_research_context(
         *_statement_evidence("balance", financials.balance_sheets),
         *_statement_evidence("cashflow", financials.cash_flows),
         *_metric_evidence(metrics, currency),
+        *_news_evidence(news_items),
+        *_risk_flag_evidence(risk_flags),
     ]
     return ResearchContext(
         ticker=financials.profile.symbol,
@@ -192,5 +237,7 @@ def build_research_context(
         generated_at=generated_at or datetime.now(UTC),
         financials=financials,
         metrics=metrics,
+        news=news_items,
+        risk_flags=risk_flags,
         evidence=evidence,
     )
