@@ -61,6 +61,13 @@ class Settings(BaseSettings):
     gemini_max_retries: int = Field(default=2, ge=0, le=5)
     gemini_temperature: float = Field(default=0.2, ge=0.0, le=2.0)
 
+    # Finnhub company news (verified live 2026-12-28: `/api/v1/company-news`, X-Finnhub-Token).
+    finnhub_base_url: str = "https://finnhub.io/api/v1"
+    finnhub_timeout_seconds: float = Field(default=10.0, gt=0)
+    finnhub_max_retries: int = Field(default=2, ge=0, le=5)
+    finnhub_news_days: int = Field(default=30, ge=1, le=365)
+    finnhub_news_limit: int = Field(default=20, ge=1, le=100)
+
     def require_key(self, name: ApiKeyName) -> str:
         """Return the API key value, or raise `MissingApiKeyError` if it is unset or blank."""
         value: SecretStr | None = getattr(self, name)
