@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     # Google Gemini LLM provider (used when agents run; GEMINI_API_KEY validated on use).
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_seconds: float = Field(default=30.0, gt=0)
-    gemini_max_retries: int = Field(default=2, ge=0, le=5)
+    gemini_max_retries: int = Field(default=3, ge=0, le=5)
     gemini_temperature: float = Field(default=0.2, ge=0.0, le=2.0)
 
     # Finnhub company news (verified live 2026-12-28: `/api/v1/company-news`, X-Finnhub-Token).
