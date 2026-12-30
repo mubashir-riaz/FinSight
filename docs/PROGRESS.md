@@ -120,7 +120,7 @@ Short entries per phase. The plan lives in [PHASES.md](PHASES.md).
 
 ## Phase 4 — Market Intelligence + Risk Analyst agents (2026-12-28)
 
-**Status:** Done; awaiting user review.
+**Status:** Done.
 
 **Finnhub live verification (2026-12-28)**
 - Verified `GET https://finnhub.io/api/v1/company-news` with `X-Finnhub-Token` header auth (keeps token out of URLs and logs).
@@ -148,3 +148,37 @@ Short entries per phase. The plan lives in [PHASES.md](PHASES.md).
   - `POST /api/analysis/risk/AAPL`: Python flag `low_current_ratio(medium)` cited (`risk_flag:low_current_ratio:2026`), `all_resolved=True`, 0 unbacked high financial risks.
   - `POST /api/analysis/risk/NVDA`: Python flag `margin_compression(medium)` cited (`risk_flag:margin_compression:2026`), `all_resolved=True`, 0 unbacked high financial risks.
 - `PHASES.md` updated to mark Phase 4 Done and close Finnhub TODOs.
+
+---
+
+## Phase 5 — Multi-agent workflow: LangGraph, Bull/Bear, Critic (2026-12-30)
+
+**Status:** Done; awaiting user review.
+
+**LangGraph & schema verification (2026-12-30)**
+- Installed `langgraph 1.3.6` (pinned `>=1.3.6,<2.0`). Verified `StateGraph`, `START`, `END`, `Annotated[list[...], operator.add]`, and `.ainvoke()`.
+- Verified `DebateCase` and `CriticOutput` convert cleanly through `google-genai`'s `_transformers.t_schema`.
+
+**Built**
+- `app/schemas/report.py`: `DebateArgument`, `DebateCase`, `DeterministicClaimCheck`, `QualitativeVerdictItem`, `DebateConclusion`, `CriticOutput`, `ClaimVerification`, `VerificationSummary`, `AgentEvent`, `WorkflowError`, `ResearchFindings`, `FinalReport`, `ResearchRunRequest`, `ResearchRunCreated`, `ResearchRunState`.
+- `app/analysis/claim_checks.py`: deterministic Python verification (evidence ID resolution, numeric matching within 1% relative / `1e-4` abs tolerance, percentage-vs-fraction detection → `partially_supported`, aggregate citation validity & numeric accuracy rates).
+- `app/agents/bull.py`, `app/agents/bear.py`, `app/agents/prompts/{bull,bear}.md`: single-round Bull and Bear debate agents grounded in the shared `ResearchContext` and analyst summaries.
+- `app/agents/critic.py` & `app/agents/prompts/critic.md`: runs deterministic checks first (verdicts are final and cannot be overridden by LLM), then invokes Critic LLM only for pending qualitative claims and `DebateConclusion`.
+- `app/research/report_builder.py`: deterministic `FinalReport` assembly resolving all cited `EvidenceItem`s into `sources[]`, flagging `partial=True` on missing sections or errors.
+- `app/workflow/state.py`, `app/workflow/nodes.py`, `app/workflow/graph.py`, `app/workflow/store.py`: sequential 8-node LangGraph (`fetch_data → financial_analyst → market_intelligence → risk_analyst → bull → bear → critic → build_report`), per-node event streaming, resilient partial-report failure handling (Finnhub errors non-fatal; Critic LLM failures preserve deterministic verdicts), and `InMemoryRunStore`.
+- `app/api/research.py` & `app/main.py`: `POST /api/research` (202 Accepted, FastAPI `BackgroundTasks`, validates body before key check so invalid tickers return 422 and missing FMP/Gemini keys return 503) and `GET /api/research/{run_id}` (status, timeline events, final report; 404 if unknown).
+- Tests: `test_claim_checks.py`, `test_report_builder.py`, `test_workflow.py` (including `@pytest.mark.live` `test_workflow_live_aapl`), `test_research_api.py`.
+
+**Verified**
+- `pytest` (offline): **123 passed**, 8 live tests deselected by default.
+- `ruff check .` & `ruff format --check .`: clean across all 72 files.
+- Live `uvicorn` runs via `POST /api/research` + polling on `AAPL` (47.1s) and `NVDA` (59.5s), 6 LLM calls per full run:
+  - Both hit real transient Gemini HTTP 503 high-demand spikes during initial `max_retries=2` / `1.0s` backoff — proved partial-report resilience works in production (`status=completed`, `partial=True`, `cite_rate=1.0`, `num_acc=1.0`, Critic preserved deterministic verdicts even when Critic LLM returned 503 on AAPL; NVDA Critic completed with 15/15 supported).
+  - Bumped Gemini default retry settings (`gemini_max_retries=3`, `backoff_seconds=2.0` → up to 14s backoff window).
+- `pytest -m live -k test_workflow_live_aapl`: **1 passed** in **39.90s** (full `FinalReport` with `bull_case`, `bear_case`, `verification_summary`, and `sources`).
+
+**Installed versions:** added `langgraph 1.3.6` (pinned `>=1.3.6,<2.0`).
+
+**Notes / open items**
+- In-memory run store loses history on restart (replaced by PostgreSQL in Phase 6).
+- `PHASES.md` updated to mark Phase 5 Done, pin `langgraph 1.3.6`, and note `app/workflow/store.py` as the seam Phase 6 swaps to Postgres.

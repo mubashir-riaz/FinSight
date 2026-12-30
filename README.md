@@ -28,6 +28,8 @@ uvicorn app.main:app --reload
 - `POST /api/analysis/financial/{ticker}` — Financial Analyst agent structured analysis with evidence-ID verification (requires `FMP_API_KEY` and `GEMINI_API_KEY`)
 - `POST /api/analysis/market/{ticker}` — Market Intelligence agent news synthesis with evidence-ID verification (requires `FMP_API_KEY`, `FINNHUB_API_KEY`, and `GEMINI_API_KEY`)
 - `POST /api/analysis/risk/{ticker}` — Risk Analyst agent grounded in deterministic Python risk flags and news (requires `FMP_API_KEY`, `FINNHUB_API_KEY`, and `GEMINI_API_KEY`)
+- `POST /api/research` (`{"ticker": "AAPL"}`) — starts a full multi-agent LangGraph research run in the background (returns `202` with `run_id`; requires `FMP_API_KEY` and `GEMINI_API_KEY`; `FINNHUB_API_KEY` optional with graceful degradation)
+- `GET /api/research/{run_id}` — returns run status, per-node agent event timeline, and the verified `FinalReport`
 
 ## Tests and lint
 

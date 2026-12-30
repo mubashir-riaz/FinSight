@@ -46,7 +46,7 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 | Finnhub free-tier limits, news coverage, and ToS for storing/displaying news | Thin news, legal issues | Verified live (2026-12-28): `/api/v1/company-news` with `X-Finnhub-Token` header returns up to 250 articles (capped at 20 deduplicated items) and `[]` when empty. Stores only headline, source, URL, published date, and clipped summary; links out to original URL. Empty news returns a valid output without calling the LLM. |
 | LLM reliability (invalid JSON, hallucinated numbers, rate limits, latency) | Broken runs, false claims | Verified live (2026-12-28): `google-genai 3.12.0` + `gemini-3.5-flash-lite` (`gemini-2.5-flash` deprecated for new API users; `gemini-3.5-flash` hit 504 timeout). Structured output via `response_schema` validated by Pydantic; one validation retry, then typed `AgentError`. Numbers come only from Python-computed context. `FakeLLMProvider` for offline tests. |
 | Claim verification ("LLM grading LLM") | Weak differentiator | Deterministic checks first: cited evidence ID exists, and numeric claims match computed metrics within tolerance. The LLM judges only qualitative support. Report verdict counts openly. |
-| LangGraph API changes | Rework | **TODO verify** the current `StateGraph` API and pin the version. Keep the graph linear plus one fan-out. Keep node logic in plain functions so it is testable without LangGraph. |
+| LangGraph API changes | Rework | Verified live (2026-12-30): `langgraph 1.3.6` (`StateGraph`, `START`, `END`, `Annotated[list, operator.add]`, `.ainvoke`), pinned `>=1.3.6,<2.0`. Sequential graph; node logic lives in plain async functions in `app/workflow/nodes.py`. |
 | Timeline (solo, 1–1.5 months) | Unfinished project | MVP cuts below. 3-day buffer. Approval gates catch drift early. No new features after Phase 5 starts. |
 
 ## Minimum viable version per phase (what to cut if late)
@@ -170,7 +170,7 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 4 — Market Intelligence + Risk Analyst agents
 
-- **Status:** Done (awaiting review)
+- **Status:** Done
 - **Goal:** Add news-based market intelligence and a risk assessment grounded in Python-computed risk flags, both returning validated, cited outputs.
 - **Work:** Built:
   - `FinnhubClient` (`/api/v1/company-news` with `X-Finnhub-Token` header, disk cache under `backend/.cache/finnhub/`, retries on 429/5xx, 30-day window, cap 20 deduplicated items)
@@ -201,18 +201,17 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 5 — Multi-agent workflow (LangGraph, Bull/Bear, Critic)
 
-- **Status:** Not started
+- **Status:** Done (awaiting review)
 - **Goal:** Orchestrate all agents in a LangGraph workflow that adds a Bull/Bear debate and a Critic/Verifier, producing a final cited report even when parts fail.
-- **Work:** **(G4)** Present the graph and schema design first. Then build:
-  - `ResearchState`, and a graph: `fetch_data → financial_analyst → market_intelligence → risk_analyst → bull → bear → critic → build_report` (sequential first; analyst fan-out optional)
-  - Bull and Bear agents: one round each, citing the same evidence; rebuttal round is a stretch goal
-  - Critic: (a) deterministic `claim_checks` (evidence exists; numeric claim matches metric within tolerance) then (b) LLM check for qualitative support → verdict per claim: `supported | partially_supported | unsupported`
-  - deterministic report builder: `FinalReport {company, findings, risks, bull_case, bear_case, debate_conclusion, verification_summary, sources[], errors[], disclaimer}`
-  - per-node event log (node, status, started/ended, message) in state
-  - node failures recorded, workflow continues with a partial report
-  - research routes with an in-memory run store + FastAPI background task.
-- **Tech/stack:** LangGraph (**TODO verify** current API; pin version), Pydantic, FastAPI BackgroundTasks, Gemini provider, Pytest.
-- **Deliverables:** `backend/app/workflow/state.py`, `backend/app/workflow/graph.py`, `backend/app/workflow/nodes.py`, `backend/app/agents/bull.py`, `backend/app/agents/bear.py`, `backend/app/agents/critic.py`, `backend/app/agents/prompts/{bull,bear,critic}.md`, `backend/app/analysis/claim_checks.py`, `backend/app/research/report_builder.py`, `backend/app/schemas/report.py`, `backend/app/api/research.py`, `backend/tests/test_workflow.py`, `backend/tests/test_claim_checks.py`, `backend/tests/test_report_builder.py`, `backend/tests/test_research_api.py`.
+- **Work:** **(G4)** Built:
+  - `ResearchState` (`app/workflow/state.py`), plain async node functions (`app/workflow/nodes.py`), and sequential LangGraph `StateGraph` (`app/workflow/graph.py`): `fetch_data → financial_analyst → market_intelligence → risk_analyst → bull → bear → critic → build_report`
+  - Bull (`app/agents/bull.py`) and Bear (`app/agents/bear.py`) agents: one round each returning `DebateCase` citing the shared `ResearchContext`
+  - Critic/Verifier (`app/agents/critic.py`): (a) deterministic Python `claim_checks` (`app/analysis/claim_checks.py` — evidence ID existence + numeric matching within 1% relative / `1e-4` abs tolerance; percentage-scale mismatch marked `partially_supported`; deterministic verdicts are final and cannot be overridden by the LLM) then (b) LLM check for qualitative claims and balanced `DebateConclusion`
+  - deterministic report builder (`app/research/report_builder.py`): `FinalReport {company, ticker, reported_currency, generated_at, findings, risk_flags, risks, bull_case, bear_case, debate_conclusion, verification_summary, sources[], errors[], partial, disclaimer}`
+  - per-node `AgentEvent` log (`node, status, started_at, ended_at, message`) streamed via callback and recorded in state; node failures (including Finnhub outages or Gemini 503 spikes) recorded in `errors[]` while workflow continues to a partial report (Critic node preserves deterministic verdicts even if Critic LLM fails)
+  - research routes (`POST /api/research` → 202 `run_id`, `GET /api/research/{run_id}` → status, events, report) backed by `InMemoryRunStore` (`app/workflow/store.py`) + FastAPI `BackgroundTasks`.
+- **Tech/stack:** LangGraph (`1.3.6`, pinned `>=1.3.6,<2.0`), Pydantic v2, FastAPI `BackgroundTasks`, Gemini provider (`gemini-3.5-flash-lite`, default `max_retries=3`, `backoff_seconds=2.0`), Pytest.
+- **Deliverables:** `backend/app/workflow/state.py`, `backend/app/workflow/graph.py`, `backend/app/workflow/nodes.py`, `backend/app/workflow/store.py`, `backend/app/agents/bull.py`, `backend/app/agents/bear.py`, `backend/app/agents/critic.py`, `backend/app/agents/prompts/{bull,bear,critic}.md`, `backend/app/analysis/claim_checks.py`, `backend/app/research/report_builder.py`, `backend/app/schemas/report.py`, `backend/app/api/research.py`, `backend/tests/test_workflow.py`, `backend/tests/test_claim_checks.py`, `backend/tests/test_report_builder.py`, `backend/tests/test_research_api.py`.
 - **Tasks:**
   1. Design doc in chat: state, nodes, report schema, critic rules. → **G4**
   2. `claim_checks.py` + tests (pure Python).
@@ -238,7 +237,7 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 - **Work:** **(G5)** Present the DB schema and page list first. Then build:
   - Postgres via docker-compose
   - SQLAlchemy models: `research_runs` (id, ticker, status, created_at, finished_at, error), `agent_events` (run_id, node, status, started_at, ended_at, message), `reports` (run_id, report JSON)
-  - a repository layer that replaces the in-memory run store
+  - a repository layer that replaces `InMemoryRunStore` (`app/workflow/store.py`)
   - `GET /api/research` history route; CORS
   - React app pages:
     - Search: ticker input + search results
