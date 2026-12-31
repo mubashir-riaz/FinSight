@@ -15,6 +15,9 @@ pip install -e ".[dev]"
 
 Copy-Item ..\.env.example ..\.env
 
+# optional: start PostgreSQL for persistent research history (host port 5433)
+docker compose up -d db
+
 uvicorn app.main:app --reload
 # -> http://127.0.0.1:8000/health
 # -> http://127.0.0.1:8000/docs
@@ -22,13 +25,14 @@ uvicorn app.main:app --reload
 
 ## Available API endpoints
 
-- `GET /health` — health check (works with no API keys)
+- `GET /health` — health check (works with no API keys and no database)
 - `GET /api/companies/search?q=<query>&limit=10` — search tickers via FMP
 - `GET /api/companies/{ticker}/financials` — company profile, annual statements, Python-computed metrics, and evidence IDs (requires `FMP_API_KEY`)
 - `POST /api/analysis/financial/{ticker}` — Financial Analyst agent structured analysis with evidence-ID verification (requires `FMP_API_KEY` and `GEMINI_API_KEY`)
 - `POST /api/analysis/market/{ticker}` — Market Intelligence agent news synthesis with evidence-ID verification (requires `FMP_API_KEY`, `FINNHUB_API_KEY`, and `GEMINI_API_KEY`)
 - `POST /api/analysis/risk/{ticker}` — Risk Analyst agent grounded in deterministic Python risk flags and news (requires `FMP_API_KEY`, `FINNHUB_API_KEY`, and `GEMINI_API_KEY`)
 - `POST /api/research` (`{"ticker": "AAPL"}`) — starts a full multi-agent LangGraph research run in the background (returns `202` with `run_id`; requires `FMP_API_KEY` and `GEMINI_API_KEY`; `FINNHUB_API_KEY` optional with graceful degradation)
+- `GET /api/research?ticker=&limit=20` — lists research run history (newest first; persists in PostgreSQL when `DATABASE_URL` is configured)
 - `GET /api/research/{run_id}` — returns run status, per-node agent event timeline, and the verified `FinalReport`
 
 ## Tests and lint

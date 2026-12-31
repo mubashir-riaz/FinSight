@@ -153,7 +153,7 @@ Short entries per phase. The plan lives in [PHASES.md](PHASES.md).
 
 ## Phase 5 — Multi-agent workflow: LangGraph, Bull/Bear, Critic (2026-12-30)
 
-**Status:** Done; awaiting user review.
+**Status:** Done.
 
 **LangGraph & schema verification (2026-12-30)**
 - Installed `langgraph 1.3.6` (pinned `>=1.3.6,<2.0`). Verified `StateGraph`, `START`, `END`, `Annotated[list[...], operator.add]`, and `.ainvoke()`.
@@ -182,3 +182,38 @@ Short entries per phase. The plan lives in [PHASES.md](PHASES.md).
 **Notes / open items**
 - In-memory run store loses history on restart (replaced by PostgreSQL in Phase 6).
 - `PHASES.md` updated to mark Phase 5 Done, pin `langgraph 1.3.6`, and note `app/workflow/store.py` as the seam Phase 6 swaps to Postgres.
+
+---
+
+## Phase 6 — Database & persistence (2026-12-31)
+
+**Status:** Done; awaiting user review.
+
+**Planning update (2026-12-31)**
+- Split the original Phase 6 (Database + Frontend) into Phase 6 (Database & persistence), Phase 7 (Frontend dashboard), and Phase 8 (Testing, polish & evaluation) in `docs/PHASES.md`.
+- Mapped Docker Compose PostgreSQL to host port `5433:5432` to avoid clashing with local Windows `postgresql-x64-18` running on port `5432`.
+
+**Built**
+- `docker-compose.yml`: `postgres:16-alpine` service (`db`) on host port `5433`, named volume `postgres_data`, and `pg_isready` healthcheck.
+- `app/db/models.py`: SQLAlchemy 2.x ORM models using portable `Uuid(as_uuid=False)`, `DateTime(timezone=True)`, and generic `JSON`:
+  - `research_runs` (UUID PK, indexed `ticker` and `created_at`)
+  - `agent_events` (autoincrement integer PK for deterministic ordering, indexed `run_id` FK `ON DELETE CASCADE`)
+  - `reports` (`run_id` UUID PK + FK `ON DELETE CASCADE`, 1-to-1 with `research_runs`, `report_json`)
+- `app/db/session.py`: `create_db_engine` (with `pool_pre_ping=True`, SQLite `PRAGMA foreign_keys=ON` + `StaticPool` for offline tests), `init_db` (`create_all`), and `create_session_factory`.
+- `app/workflow/store.py` & `app/db/repository.py`: shared `RunStore` protocol implemented by both `InMemoryRunStore` and `DatabaseRunStore` (with UTC normalization, invalid-UUID safe 404 lookup, in-place `started` event updates, atomic report upserts, and cascade deletes).
+- `app/schemas/report.py`, `app/api/research.py`, `app/main.py`: added `ResearchRunSummary`, `GET /api/research?ticker=&limit=` history endpoint (newest first), automatic `DatabaseRunStore` activation when `DATABASE_URL` is set (graceful `InMemoryRunStore` fallback when unset), and FastAPI lifespan engine cleanup.
+- `tests/test_repository.py`: offline SQLite tests (CRUD, invalid UUID, event ordering, in-place updates, report roundtrip, newest-first history + ticker filter, cascade delete, restart persistence across two `create_app` instances) plus `@pytest.mark.live` `test_live_postgres_persistence`.
+
+**Verified**
+- `pytest` (offline): **132 passed**, 9 live tests deselected by default.
+- `ruff check .` & `ruff format --check .`: clean across all 76 files.
+- Docker Compose `db` (`postgres:16-alpine`): healthy on `0.0.0.0:5433->5432/tcp`; `psql` schema inspection confirmed native `uuid` PKs, autoincrement `integer` event PK, `ON DELETE CASCADE` FKs, and all 3 btree indexes (`ix_research_runs_created_at`, `ix_research_runs_ticker`, `ix_agent_events_run_id`).
+- `pytest -m live -k test_live_postgres_persistence`: **1 passed** (5.03s) against Docker Postgres.
+- Live backend restart durability check: ran live `AAPL` workflow via `POST /api/research` on uvicorn #1 (36.4s, 8 events, 36 sources), killed uvicorn #1, started fresh uvicorn #2 → `GET /api/research` listed the completed `Apple Inc.` run and `GET /api/research/{run_id}` returned all 8 events, Bull + Bear cases, and 41 verified claims.
+- No-DB check (`DATABASE_URL=""`): `/health` returned `200 {"status":"ok"}` and `GET /api/research` returned `200 []`.
+
+**Installed versions:** added `SQLAlchemy 2.1.10`, `psycopg 3.3.11` (`psycopg[binary]`).
+
+**Notes / open items**
+- To enable persistence locally, set `DATABASE_URL=postgresql+psycopg://finsight:finsight@localhost:5433/finsight` in `.env` and keep `docker compose up -d db` running.
+- `PHASES.md` updated to mark Phase 6 Done. Next is Phase 7 (Frontend dashboard — starting with `npm` PATH check and G6 wireframe/API contract).
