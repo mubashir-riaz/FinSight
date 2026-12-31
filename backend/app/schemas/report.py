@@ -232,3 +232,16 @@ class ResearchRunState(BaseModel):
     error: str | None = None
     events: list[AgentEvent] = Field(default_factory=list)
     report: FinalReport | None = None
+
+
+class ResearchRunSummary(BaseModel):
+    """Compact research run summary returned by the history list endpoint."""
+
+    run_id: str
+    ticker: str
+    company_name: str | None = None
+    status: RunStatus
+    created_at: datetime
+    finished_at: datetime | None = None
+    error: str | None = None
+    partial: bool | None = None
