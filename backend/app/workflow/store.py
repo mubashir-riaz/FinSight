@@ -1,21 +1,42 @@
-"""In-memory store for tracking research run status, agent events, and reports."""
+"""RunStore protocol and in-memory fallback store for research runs."""
 
 from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Protocol
 
-from app.schemas.report import AgentEvent, FinalReport, ResearchRunState
+from app.schemas.report import AgentEvent, FinalReport, ResearchRunState, ResearchRunSummary
+
+
+class RunStore(Protocol):
+    """Persistence contract implemented by both InMemoryRunStore and DatabaseRunStore."""
+
+    def create_run(self, ticker: str) -> ResearchRunState: ...
+
+    def get_run(self, run_id: str) -> ResearchRunState | None: ...
+
+    def list_runs(
+        self, *, ticker: str | None = None, limit: int = 20
+    ) -> list[ResearchRunSummary]: ...
+
+    def mark_running(self, run_id: str) -> None: ...
+
+    def record_event(self, run_id: str, event: AgentEvent) -> None: ...
+
+    def complete_run(self, run_id: str, report: FinalReport) -> None: ...
+
+    def fail_run(self, run_id: str, error: str, *, report: FinalReport | None = None) -> None: ...
 
 
 class InMemoryRunStore:
-    """Simple dict-backed run store designed to be swapped cleanly with a DB repository."""
+    """Dict-backed run store used when DATABASE_URL is unset (and in lightweight tests)."""
 
     def __init__(self) -> None:
         self._runs: dict[str, ResearchRunState] = {}
 
     def create_run(self, ticker: str) -> ResearchRunState:
-        run_id = uuid.uuid4().hex
+        run_id = str(uuid.uuid4())
         run = ResearchRunState(
             run_id=run_id,
             ticker=ticker,
@@ -28,8 +49,29 @@ class InMemoryRunStore:
     def get_run(self, run_id: str) -> ResearchRunState | None:
         return self._runs.get(run_id)
 
-    def list_runs(self) -> list[ResearchRunState]:
-        return sorted(self._runs.values(), key=lambda r: r.created_at, reverse=True)
+    def list_runs(self, *, ticker: str | None = None, limit: int = 20) -> list[ResearchRunSummary]:
+        runs = list(self._runs.values())
+        if ticker is not None:
+            target = ticker.strip().upper()
+            runs = [r for r in runs if r.ticker.upper() == target]
+        runs.sort(key=lambda r: r.created_at, reverse=True)
+        return [
+            ResearchRunSummary(
+                run_id=r.run_id,
+                ticker=r.ticker,
+                company_name=(
+                    r.report.company.company_name
+                    if r.report is not None and r.report.company is not None
+                    else None
+                ),
+                status=r.status,
+                created_at=r.created_at,
+                finished_at=r.finished_at,
+                error=r.error,
+                partial=r.report.partial if r.report is not None else None,
+            )
+            for r in runs[:limit]
+        ]
 
     def mark_running(self, run_id: str) -> None:
         run = self._runs.get(run_id)

@@ -6,22 +6,24 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 
 from app.config import MissingApiKeyError, Settings
 from app.data.finnhub_client import FinnhubClient
 from app.data.fmp_client import FMPClient, normalize_ticker
 from app.llm.gemini import GeminiLLMProvider
+from app.schemas.financials import TICKER_PATTERN
 from app.schemas.report import (
     AgentEvent,
     ResearchRunCreated,
     ResearchRunRequest,
     ResearchRunState,
+    ResearchRunSummary,
 )
 from app.workflow.graph import run_research_workflow
 from app.workflow.nodes import WorkflowDependencies
 from app.workflow.state import ResearchState
-from app.workflow.store import InMemoryRunStore
+from app.workflow.store import RunStore
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +32,7 @@ router = APIRouter(prefix="/api/research", tags=["research"])
 WorkflowExecutor = Callable[[str, Callable[[AgentEvent], None]], Awaitable[ResearchState]]
 
 
-def get_run_store(request: Request) -> InMemoryRunStore:
+def get_run_store(request: Request) -> RunStore:
     return request.app.state.run_store
 
 
@@ -68,14 +70,14 @@ def get_workflow_executor(request: Request) -> WorkflowExecutor:
     return _build_default_executor(request.app.state.settings)
 
 
-RunStoreDep = Annotated[InMemoryRunStore, Depends(get_run_store)]
+RunStoreDep = Annotated[RunStore, Depends(get_run_store)]
 WorkflowExecutorDep = Annotated[WorkflowExecutor, Depends(get_workflow_executor)]
 
 
 async def _run_in_background(
     run_id: str,
     ticker: str,
-    store: InMemoryRunStore,
+    store: RunStore,
     executor: WorkflowExecutor,
 ) -> None:
     store.mark_running(run_id)
@@ -122,6 +124,18 @@ async def start_research_run(
         status=run.status,
         created_at=run.created_at,
     )
+
+
+@router.get("", response_model=list[ResearchRunSummary])
+async def list_research_runs(
+    store: RunStoreDep,
+    ticker: Annotated[
+        str | None, Query(pattern=TICKER_PATTERN, description="Filter by ticker")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> list[ResearchRunSummary]:
+    normalized = normalize_ticker(ticker) if ticker is not None else None
+    return store.list_runs(ticker=normalized, limit=limit)
 
 
 @router.get("/{run_id}", response_model=ResearchRunState)
