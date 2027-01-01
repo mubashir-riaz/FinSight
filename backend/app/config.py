@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # `.env` lives at the repository root (one level above `backend/`).
@@ -42,6 +42,31 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
 
     database_url: str | None = None
+
+    # Financial Modeling Prep (verified 2026-12-26: `/stable` API; legacy `/api/v3` is not
+    # available to accounts created after Aug 2025). The free plan is documented as up to
+    # 5 years of history and a daily call cap. TODO verify against your own plan.
+    fmp_base_url: str = "https://financialmodelingprep.com/stable"
+    fmp_timeout_seconds: float = Field(default=10.0, gt=0)
+    fmp_max_retries: int = Field(default=2, ge=0, le=5)
+    fmp_statement_years: int = Field(default=5, ge=2, le=30)
+
+    # On-disk cache for raw API responses (saves rate-limited calls). TTL <= 0 disables it.
+    cache_dir: Path = REPO_ROOT / "backend" / ".cache"
+    cache_ttl_seconds: int = 86_400
+
+    # Google Gemini LLM provider (used when agents run; GEMINI_API_KEY validated on use).
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_timeout_seconds: float = Field(default=30.0, gt=0)
+    gemini_max_retries: int = Field(default=3, ge=0, le=5)
+    gemini_temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+
+    # Finnhub company news (verified live 2026-12-28: `/api/v1/company-news`, X-Finnhub-Token).
+    finnhub_base_url: str = "https://finnhub.io/api/v1"
+    finnhub_timeout_seconds: float = Field(default=10.0, gt=0)
+    finnhub_max_retries: int = Field(default=2, ge=0, le=5)
+    finnhub_news_days: int = Field(default=30, ge=1, le=365)
+    finnhub_news_limit: int = Field(default=20, ge=1, le=100)
 
     def require_key(self, name: ApiKeyName) -> str:
         """Return the API key value, or raise `MissingApiKeyError` if it is unset or blank."""

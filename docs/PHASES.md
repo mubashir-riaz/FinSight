@@ -6,7 +6,7 @@ Working reference for every session. Source of truth for *what* to build: `docs/
 - No phase numbers, phase names, or phase comments in code. Code is organized by feature/module. Phase tracking lives only here and in `PROGRESS.md`.
 - After each phase, update this file **only if needed** (scope/deliverable/stack changes, new risks, resolved TODOs) so later phases don't conflict with what was actually built. Agent instructions: root `AGENTS.md`.
 
-**Environment (checked 2026-12-25):** Python 3.11.9, Node 22.12.0, Docker 29.10.2, PostgreSQL 18.4 (psql), Git 2.53. `npm` was **not found** on PATH. This is deferred to Phase 6 (check PATH, or the PowerShell execution policy for `npm.ps1`).
+**Environment (checked 2026-12-25):** Python 3.11.9, Node 22.12.0, Docker 29.10.2, PostgreSQL 18.4 (psql), Git 2.53. `npm` was **not found** on PATH. This is deferred to Phase 7 (check PATH, or the PowerShell execution policy for `npm.ps1`).
 
 ---
 
@@ -18,10 +18,11 @@ flowchart LR
   P2 --> P3["3 Financial Analyst agent"]
   P3 --> P4["4 Market Intel + Risk agents"]
   P4 --> P5["5 Multi-agent workflow"]
-  P5 --> P6["6 Frontend + DB"]
-  P6 --> P7["7 Testing + polish + evaluation"]
+  P5 --> P6["6 Database & persistence"]
+  P6 --> P7["7 Frontend dashboard"]
+  P7 --> P8["8 Testing + polish + evaluation"]
   P1 -. "Finnhub client can start early" .-> P4
-  P2 -. "frontend scaffold + charts can start early" .-> P6
+  P2 -. "frontend scaffold + charts can start early" .-> P7
 ```
 
 Strictly sequential in principle: do not start a phase until the previous phase meets its acceptance criteria. The dotted lines are optional head starts, to use only if blocked.
@@ -33,20 +34,21 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 | 3 | First AI agent | 3 | 9 |
 | 4 | Market Intel + Risk agents | 4 | 13 |
 | 5 | Multi-agent workflow | 6 | 19 |
-| 6 | Frontend + database | 6 | 25 |
-| 7 | Testing + polish | 4 | 29 |
+| 6 | Database & persistence | 2 | 21 |
+| 7 | Frontend dashboard | 4 | 25 |
+| 8 | Testing + polish + evaluation | 4 | 29 |
 | — | Buffer | 3 | **32 working days (~6.5 weeks)** |
 
 ## Risk register
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| FMP free-tier limits (daily call cap, endpoint availability, history depth, US-only symbols) and terms of use | Data gaps, blocked development | **TODO verify** the plan limits and ToS before Phase 2. Cache raw responses on disk. Use recorded fixtures for all tests. Scope to US tickers. |
-| FMP endpoint paths/fields (legacy `/api/v3` vs `/stable`) | Wrong parsing | **TODO verify** against the docs plus one real response. Save that response as a fixture. Parse only verified fields. Missing field → `None` plus an "unavailable" note. |
-| Finnhub free-tier limits, news coverage, and ToS for storing/displaying news | Thin news, legal issues | **TODO verify.** Store only headline, source, URL, date, and summary. Link out to the article. Empty news is valid input. |
-| LLM reliability (invalid JSON, hallucinated numbers, rate limits, latency) | Broken runs, false claims | Structured output validated by Pydantic. One retry on validation failure, then a typed error. Numbers come only from the Python-computed context. Fake LLM provider for tests. **TODO verify** Gemini model name, structured-output support, and free-tier rate limits. |
+| FMP free-tier limits (daily call cap, endpoint availability, history depth, US-only symbols) and terms of use | Data gaps, blocked development | Verified live (2026-12-27): 5 annual years returned on `/stable` endpoints (AAPL FY2022–FY2026); free plan documented at 250 calls/day. Raw responses cached on disk (`backend/.cache/fmp/`). Offline tests use synthetic fixtures (`tests/fixtures/fmp_synthetic/`). Scope to US tickers. |
+| FMP endpoint paths/fields (legacy `/api/v3` vs `/stable`) | Wrong parsing | Verified live via `pytest -m live` (2026-12-27): all 5 `/stable` endpoints and every modeled field match live responses (updated `dividendsPaid` → `netDividendsPaid`). Missing fields → `None` + `unavailable_reason`. |
+| Finnhub free-tier limits, news coverage, and ToS for storing/displaying news | Thin news, legal issues | Verified live (2026-12-28): `/api/v1/company-news` with `X-Finnhub-Token` header returns up to 250 articles (capped at 20 deduplicated items) and `[]` when empty. Stores only headline, source, URL, published date, and clipped summary; links out to original URL. Empty news returns a valid output without calling the LLM. |
+| LLM reliability (invalid JSON, hallucinated numbers, rate limits, latency) | Broken runs, false claims | Verified live (2026-12-28): `google-genai 3.12.0` + `gemini-3.5-flash-lite` (`gemini-2.5-flash` deprecated for new API users; `gemini-3.5-flash` hit 504 timeout). Structured output via `response_schema` validated by Pydantic; one validation retry, then typed `AgentError`. Numbers come only from Python-computed context. `FakeLLMProvider` for offline tests. |
 | Claim verification ("LLM grading LLM") | Weak differentiator | Deterministic checks first: cited evidence ID exists, and numeric claims match computed metrics within tolerance. The LLM judges only qualitative support. Report verdict counts openly. |
-| LangGraph API changes | Rework | **TODO verify** the current `StateGraph` API and pin the version. Keep the graph linear plus one fan-out. Keep node logic in plain functions so it is testable without LangGraph. |
+| LangGraph API changes | Rework | Verified live (2026-12-30): `langgraph 1.3.6` (`StateGraph`, `START`, `END`, `Annotated[list, operator.add]`, `.ainvoke`), pinned `>=1.3.6,<2.0`. Sequential graph; node logic lives in plain async functions in `app/workflow/nodes.py`. |
 | Timeline (solo, 1–1.5 months) | Unfinished project | MVP cuts below. 3-day buffer. Approval gates catch drift early. No new features after Phase 5 starts. |
 
 ## Minimum viable version per phase (what to cut if late)
@@ -58,8 +60,9 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 | 3 | Financial Analyst with Gemini + fake provider, validated schema, evidence IDs | Live smoke test, prompt tuning |
 | 4 | Finnhub news + Market Intel agent, Risk agent with Python risk flags | News dedup refinements, SEC EDGAR (deferred) |
 | 5 | Sequential LangGraph: data → 3 analysts → Bull → Bear → Critic → report; deterministic claim checks | Parallel fan-out, rebuttal round, LLM qualitative verification |
-| 6 | Postgres persistence of runs/reports, React pages: search, run status/report, history; 2 charts | Advanced charts, styling polish, frontend tests |
-| 7 | Offline test suite green, failure handling, single vs multi-agent evaluation on ~5 tickers, README | Full Docker stack for frontend, SEC EDGAR cross-check, coverage targets |
+| 6 | Postgres persistence of runs, events, and reports; `GET /api/research` history route | Alembic migrations, pagination/filtering |
+| 7 | React pages: search, run status/report, history; 2 Recharts financial charts; CORS | Advanced charts, styling polish, frontend tests |
+| 8 | Offline test suite green, failure handling, single vs multi-agent evaluation on ~5 tickers, README | Full Docker stack for frontend, SEC EDGAR cross-check, coverage targets |
 
 ## Approval gates (I stop and wait for your review)
 
@@ -68,8 +71,9 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 - **G2** — Start of Phase 2: verified FMP endpoints/fields list and metric formulas, before writing the client.
 - **G3** — Start of Phase 3: agent output schemas (`Claim`, `FinancialAnalysis`), evidence-ID scheme, and LLM provider interface.
 - **G4** — Start of Phase 5: LangGraph state and graph design, critic rules, final report schema.
-- **G5** — Start of Phase 6: DB schema and page list/wireframe.
-- **G6** — Start of Phase 7: evaluation design (tickers, metrics) before running it.
+- **G5** — Start of Phase 6: DB schema, repository seam, and test DB strategy.
+- **G6** — Start of Phase 7: Frontend page list/wireframe and CORS/API contract.
+- **G7** — Start of Phase 8: evaluation design (tickers, metrics) before running it.
 - Plus: end of **every** phase. I report test results and what works; you approve before the next phase starts.
 
 ## Open questions (defaults used unless you say otherwise)
@@ -83,9 +87,9 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 1 — Foundation
 
-- **Status:** Done (awaiting G1 review)
+- **Status:** Done
 - **Goal:** A runnable, tested FastAPI backend skeleton with env-based config and project conventions in place.
-- **Work:** Backend-only layout (`backend/`; the frontend is added in Phase 6). Virtualenv and dependencies via `pyproject.toml`. pydantic-settings config reads `.env`, and **all API keys are optional at startup**: each integration calls `settings.require_key(...)` when it is used and gets a clear `MissingApiKeyError` if the key is not set. Also a `/health` endpoint, basic logging, pytest config with a `live` marker (skipped by default), `.gitignore`, `.env.example`, README, `PROGRESS.md`, and `AGENTS.md`. Checking API key access happens **separately and does not block** this phase. It is tracked in `PROGRESS.md`.
+- **Work:** Backend-only layout (`backend/`; the frontend is added in Phase 7). Virtualenv and dependencies via `pyproject.toml`. pydantic-settings config reads `.env`, and **all API keys are optional at startup**: each integration calls `settings.require_key(...)` when it is used and gets a clear `MissingApiKeyError` if the key is not set. Also a `/health` endpoint, basic logging, pytest config with a `live` marker (skipped by default), `.gitignore`, `.env.example`, README, `PROGRESS.md`, and `AGENTS.md`. Checking API key access happens **separately and does not block** this phase. It is tracked in `PROGRESS.md`.
 - **Tech/stack:** Python 3.11, FastAPI, Uvicorn, Pydantic v2, pydantic-settings, httpx, Pytest, Ruff, Git.
 - **Deliverables:** `backend/pyproject.toml`, `backend/app/main.py`, `backend/app/config.py`, `backend/app/api/health.py`, `backend/tests/conftest.py`, `backend/tests/test_health.py`, `backend/tests/test_config.py`, `.env.example`, `.gitignore`, `README.md`, `PROGRESS.md`, `AGENTS.md`.
 - **Tasks:**
@@ -107,19 +111,19 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 2 — Financial data (FMP + Python ratios)
 
-- **Status:** Not started
+- **Status:** Done
 - **Goal:** Fetch a company's profile and annual statements from FMP and compute financial ratios deterministically in Python, exposed through the API.
-- **Work:** **(G2)** Verify FMP endpoints and fields against the docs and one real response per endpoint. Save those responses as fixtures. Then build:
-  - an FMP client (timeouts, retry/backoff on 429/5xx, error mapping: unknown ticker, rate limit, upstream error)
-  - a file cache for raw responses
-  - Pydantic models normalizing the verified fields
-  - a pure-function metrics module
-  - a `ResearchContext` builder: profile + statements + metrics, each with a stable evidence ID (our own scheme, e.g. `fmp:income:<fiscal_year>:<field>`, `metric:<name>:<fiscal_year>`)
-  - API routes.
-- **Tech/stack:** FMP API, httpx, Pydantic, respx (httpx mocking), Pytest, FastAPI.
-- **Metrics (formulas confirmed at G2):** revenue growth YoY, gross margin, operating margin, net margin, operating cash flow, free cash flow (OCF − capex; **TODO verify capex sign in FMP**), FCF margin, debt-to-equity, current ratio, interest coverage, ROE. Zero/missing denominator → `None` with a reason; never guessed.
-- **FMP endpoints (all TODO verify path, params, fields, free-tier availability):** company profile, income statement, balance sheet statement, cash flow statement, symbol search.
-- **Deliverables:** `backend/app/data/fmp_client.py`, `backend/app/data/cache.py`, `backend/app/schemas/financials.py`, `backend/app/analysis/metrics.py`, `backend/app/research/context.py`, `backend/app/api/companies.py`, `backend/tests/fixtures/fmp/*.json`, `backend/tests/test_metrics.py`, `backend/tests/test_fmp_client.py`, `backend/tests/test_context.py`, `backend/tests/test_companies_api.py`.
+- **Work:** **(G2)** Verified FMP `/stable` endpoints and fields against both docs and live responses (`pytest -m live`). Built:
+  - an FMP client (timeouts, retry/backoff on 429/5xx, error mapping via `app/data/errors.py` and `app/api/errors.py`: unknown ticker → 404, rate limit → 429, missing key → 503, upstream error → 502)
+  - an atomic JSON file cache for raw responses (`backend/.cache/fmp/`, API key excluded from cache keys)
+  - Pydantic models normalizing documented `/stable` fields (`camelCase` → `snake_case`, all value fields optional)
+  - a pure-function metrics module (11 metrics, zero/negative denominators and missing inputs → `None` + `unavailable_reason`)
+  - a `ResearchContext` builder: profile + statements + metrics, each with a stable evidence ID (`fmp:profile:<field>`, `fmp:<income|balance|cashflow>:<fiscal_year>:<field>`, `metric:<name>:<fiscal_year>`)
+  - API routes (`GET /api/companies/search`, `GET /api/companies/{ticker}/financials`).
+- **Tech/stack:** FMP `/stable` API, httpx, Pydantic v2 (>=2.11), respx (httpx mocking), Pytest, FastAPI.
+- **Metrics:** revenue growth YoY, gross margin, operating margin, net margin, operating cash flow, free cash flow (`operating_cash_flow - |capital_expenditure|`, sign-safe; FMP docs show negative capex), FCF margin, debt-to-equity, current ratio, interest coverage (`operating_income / |interest_expense|`), ROE. Zero/negative/missing denominator → `None` with a reason; never guessed.
+- **FMP endpoints (`/stable`, verified live 2026-12-27):** `profile`, `income-statement`, `balance-sheet-statement`, `cash-flow-statement`, `search-symbol`.
+- **Deliverables:** `backend/app/data/fmp_client.py`, `backend/app/data/cache.py`, `backend/app/data/errors.py`, `backend/app/schemas/financials.py`, `backend/app/analysis/metrics.py`, `backend/app/research/context.py`, `backend/app/api/companies.py`, `backend/app/api/errors.py`, `backend/tests/fixtures/fmp_synthetic/*.json`, `backend/tests/test_cache.py`, `backend/tests/test_metrics.py`, `backend/tests/test_fmp_client.py`, `backend/tests/test_context.py`, `backend/tests/test_companies_api.py`.
 - **Tasks:**
   1. Verify endpoints/fields; record them in `PROGRESS.md`; save fixtures (AAPL, NVDA, plus one with missing data if available). → **G2**
   2. Pydantic financial models (verified fields only).
@@ -139,20 +143,20 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 3 — First AI agent (Financial Analyst)
 
-- **Status:** Not started
+- **Status:** Done
 - **Goal:** A Financial Analyst agent that turns `ResearchContext` into a Pydantic-validated, evidence-cited analysis using Gemini behind a provider interface.
-- **Work:** **(G3)** Define the schemas and the provider interface. Build:
-  - an `LLMProvider` interface (`generate_structured(prompt, schema) -> model`)
-  - a Gemini implementation and a fake provider for tests
-  - shared agent schemas: `Claim {text, claim_type: numeric|qualitative, value?, metric?, evidence_ids[]}`, `FinancialAnalysis {summary, revenue, profitability, cash_flow, debt, claims[]}`
-  - a prompt template that injects only context data and instructs "cite evidence IDs, use only provided numbers"
-  - validation with one retry, then a typed `AgentError`
-  - a deterministic evidence-ID resolution check
-  - a dev route.
-- **Tech/stack:** Gemini API via the official Google GenAI Python SDK (**TODO verify** package name, model ID, structured/JSON-schema output support, rate limits), Pydantic, Pytest, FastAPI.
-- **Deliverables:** `backend/app/llm/base.py`, `backend/app/llm/gemini.py`, `backend/app/llm/fake.py`, `backend/app/schemas/agents.py`, `backend/app/research/evidence.py`, `backend/app/agents/financial_analyst.py`, `backend/app/agents/prompts/financial_analyst.md`, `backend/app/api/analysis.py`, `backend/tests/test_financial_analyst.py`, `backend/tests/test_evidence.py`, `backend/tests/test_llm_gemini.py`.
+- **Work:** **(G3)** Built:
+  - `LLMProvider` interface (`generate_structured(prompt, schema, *, system_instruction=None) -> model`) and typed errors (`LLMError`, `LLMRateLimitError`, `LLMOutputError`, `LLMUpstreamError`)
+  - `GeminiLLMProvider` using `google-genai` (`client.aio.models.generate_content` with `response_mime_type="application/json"` and `response_schema=schema`, retries on 429/5xx/timeouts, key redaction) and `FakeLLMProvider` for offline tests
+  - shared agent schemas (`Claim`, `FinancialAnalysis`, `EvidenceCheckResult`, `FinancialAnalysisResponse`) and `AgentError` (`app/agents/errors.py`, reusable in Phases 4–5)
+  - prompt template (`app/agents/prompts/financial_analyst.md`) and compact context serializer (`format_financial_context`) injecting only profile fields, key statement lines, and Python-computed metrics with exact evidence IDs
+  - validation with one retry on `LLMOutputError`, then typed `AgentError` (mapped cleanly in `app/api/errors.py`: 429 on rate limit, 502 on output/upstream/agent error, 503 on missing key)
+  - deterministic evidence-ID resolution check (`app/research/evidence.py`) flagging unknown and unavailable evidence IDs
+  - dev route `POST /api/analysis/financial/{ticker}`.
+- **Tech/stack:** Gemini API via official `google-genai` Python SDK (`3.12.0`, default model `gemini-3.5-flash-lite`, verified live 2026-12-28), Pydantic v2, Pytest, FastAPI.
+- **Deliverables:** `backend/app/llm/base.py`, `backend/app/llm/gemini.py`, `backend/app/llm/fake.py`, `backend/app/schemas/agents.py`, `backend/app/research/evidence.py`, `backend/app/agents/errors.py`, `backend/app/agents/financial_analyst.py`, `backend/app/agents/prompts/financial_analyst.md`, `backend/app/api/analysis.py`, `backend/tests/test_financial_analyst.py`, `backend/tests/test_evidence.py`, `backend/tests/test_llm_gemini.py`.
 - **Tasks:**
-  1. Draft schemas + interface + evidence scheme. → **G3**
+  1. Draft agent output schemas + LLM provider interface (building on `ResearchContext` and its evidence-ID scheme from `app/research/context.py`). → **G3**
   2. Fake provider; agent logic tested offline.
   3. Gemini provider (mocked unit test + `live` smoke test).
   4. Evidence resolution check (unknown ID → flagged).
@@ -170,17 +174,18 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 4 — Market Intelligence + Risk Analyst agents
 
-- **Status:** Not started
+- **Status:** Done
 - **Goal:** Add news-based market intelligence and a risk assessment grounded in Python-computed risk flags, both returning validated, cited outputs.
-- **Work:** Build:
-  - a Finnhub company-news client (date window, e.g. last 30 days; cap ~20 items; dedupe)
-  - `NewsItem` model with evidence IDs (`news:<id-or-hash>`), added to `ResearchContext`
-  - deterministic risk flags in Python (e.g. high leverage, low current ratio, negative FCF, declining margins, weak interest coverage). Thresholds are documented heuristics, not advice.
-  - Market Intelligence agent: key developments, themes, claims citing news IDs; no price prediction
-  - Risk Analyst agent: `RiskItem {category: financial|business|market, severity: low|medium|high, description, evidence_ids[]}` using flags + news.
-  - SEC EDGAR deferred to Phase 7 as a stretch goal.
-- **Tech/stack:** Finnhub API (**TODO verify** company-news endpoint, params, fields, free-tier limits, ToS), httpx, respx, Pydantic, Gemini provider, Pytest.
-- **Deliverables:** `backend/app/data/finnhub_client.py`, `backend/app/schemas/news.py`, `backend/app/analysis/risk_flags.py`, `backend/app/agents/market_intelligence.py`, `backend/app/agents/risk_analyst.py`, `backend/app/agents/prompts/market_intelligence.md`, `backend/app/agents/prompts/risk_analyst.md`, `backend/tests/fixtures/finnhub/*.json`, `backend/tests/test_finnhub_client.py`, `backend/tests/test_risk_flags.py`, `backend/tests/test_market_intelligence.py`, `backend/tests/test_risk_analyst.py`.
+- **Work:** Built:
+  - `FinnhubClient` (`/api/v1/company-news` with `X-Finnhub-Token` header, disk cache under `backend/.cache/finnhub/`, retries on 429/5xx, 30-day window, cap 20 deduplicated items)
+  - `NewsItem` model with stable evidence IDs (`news:<id>` or `news:<hash>`) and URL/headline/ID deduplication, added to `ResearchContext`
+  - deterministic Python risk flags (`app/analysis/risk_flags.py`: negative equity, high leverage, low current ratio, negative FCF, weak interest coverage, negative net margin, declining revenue, operating margin compression) with documented heuristic thresholds and `risk_flag:<code>:<fy>` evidence IDs in `ResearchContext`
+  - Market Intelligence agent (`app/agents/market_intelligence.py`): key developments, themes, claims citing news IDs; returns a valid empty-news output directly without calling the LLM when no news is available
+  - Risk Analyst agent (`app/agents/risk_analyst.py`): `RiskItem` (`financial|business|market`, `low|medium|high`, `backed_by_flag`, `evidence_ids`) using Python flags + latest metrics + news; deterministically enforces that every high-severity financial risk cites a Python `risk_flag:*` (retries once on violation, then raises `AgentError`)
+  - dev routes: `POST /api/analysis/market/{ticker}` and `POST /api/analysis/risk/{ticker}`.
+  - SEC EDGAR deferred to Phase 8 as a stretch goal.
+- **Tech/stack:** Finnhub API (`/api/v1/company-news`, verified live 2026-12-28), httpx, respx, Pydantic v2, Gemini provider (`gemini-3.5-flash-lite`), Pytest, FastAPI.
+- **Deliverables:** `backend/app/data/finnhub_client.py`, `backend/app/schemas/news.py`, `backend/app/analysis/risk_flags.py`, `backend/app/research/context.py` (extended with `news` & `risk_flags`), `backend/app/research/evidence.py` (generalized ID checks), `backend/app/schemas/agents.py` (Market & Risk models), `backend/app/agents/market_intelligence.py`, `backend/app/agents/risk_analyst.py`, `backend/app/agents/prompts/market_intelligence.md`, `backend/app/agents/prompts/risk_analyst.md`, `backend/app/api/analysis.py` (market & risk routes), `backend/tests/fixtures/finnhub/company_news.json`, `backend/tests/test_finnhub_client.py`, `backend/tests/test_risk_flags.py`, `backend/tests/test_market_intelligence.py`, `backend/tests/test_risk_analyst.py`.
 - **Tasks:**
   1. Verify the Finnhub endpoint/fields; save fixtures.
   2. Client + news normalization + dedupe + tests.
@@ -200,18 +205,17 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 
 ## Phase 5 — Multi-agent workflow (LangGraph, Bull/Bear, Critic)
 
-- **Status:** Not started
+- **Status:** Done
 - **Goal:** Orchestrate all agents in a LangGraph workflow that adds a Bull/Bear debate and a Critic/Verifier, producing a final cited report even when parts fail.
-- **Work:** **(G4)** Present the graph and schema design first. Then build:
-  - `ResearchState`, and a graph: `fetch_data → financial_analyst → market_intelligence → risk_analyst → bull → bear → critic → build_report` (sequential first; analyst fan-out optional)
-  - Bull and Bear agents: one round each, citing the same evidence; rebuttal round is a stretch goal
-  - Critic: (a) deterministic `claim_checks` (evidence exists; numeric claim matches metric within tolerance) then (b) LLM check for qualitative support → verdict per claim: `supported | partially_supported | unsupported`
-  - deterministic report builder: `FinalReport {company, findings, risks, bull_case, bear_case, debate_conclusion, verification_summary, sources[], errors[], disclaimer}`
-  - per-node event log (node, status, started/ended, message) in state
-  - node failures recorded, workflow continues with a partial report
-  - research routes with an in-memory run store + FastAPI background task.
-- **Tech/stack:** LangGraph (**TODO verify** current API; pin version), Pydantic, FastAPI BackgroundTasks, Gemini provider, Pytest.
-- **Deliverables:** `backend/app/workflow/state.py`, `backend/app/workflow/graph.py`, `backend/app/workflow/nodes.py`, `backend/app/agents/bull.py`, `backend/app/agents/bear.py`, `backend/app/agents/critic.py`, `backend/app/agents/prompts/{bull,bear,critic}.md`, `backend/app/analysis/claim_checks.py`, `backend/app/research/report_builder.py`, `backend/app/schemas/report.py`, `backend/app/api/research.py`, `backend/tests/test_workflow.py`, `backend/tests/test_claim_checks.py`, `backend/tests/test_report_builder.py`, `backend/tests/test_research_api.py`.
+- **Work:** **(G4)** Built:
+  - `ResearchState` (`app/workflow/state.py`), plain async node functions (`app/workflow/nodes.py`), and sequential LangGraph `StateGraph` (`app/workflow/graph.py`): `fetch_data → financial_analyst → market_intelligence → risk_analyst → bull → bear → critic → build_report`
+  - Bull (`app/agents/bull.py`) and Bear (`app/agents/bear.py`) agents: one round each returning `DebateCase` citing the shared `ResearchContext`
+  - Critic/Verifier (`app/agents/critic.py`): (a) deterministic Python `claim_checks` (`app/analysis/claim_checks.py` — evidence ID existence + numeric matching within 1% relative / `1e-4` abs tolerance; percentage-scale mismatch marked `partially_supported`; deterministic verdicts are final and cannot be overridden by the LLM) then (b) LLM check for qualitative claims and balanced `DebateConclusion`
+  - deterministic report builder (`app/research/report_builder.py`): `FinalReport {company, ticker, reported_currency, generated_at, findings, risk_flags, risks, bull_case, bear_case, debate_conclusion, verification_summary, sources[], errors[], partial, disclaimer}`
+  - per-node `AgentEvent` log (`node, status, started_at, ended_at, message`) streamed via callback and recorded in state; node failures (including Finnhub outages or Gemini 503 spikes) recorded in `errors[]` while workflow continues to a partial report (Critic node preserves deterministic verdicts even if Critic LLM fails)
+  - research routes (`POST /api/research` → 202 `run_id`, `GET /api/research/{run_id}` → status, events, report) backed by `InMemoryRunStore` (`app/workflow/store.py`) + FastAPI `BackgroundTasks`.
+- **Tech/stack:** LangGraph (`1.3.6`, pinned `>=1.3.6,<2.0`), Pydantic v2, FastAPI `BackgroundTasks`, Gemini provider (`gemini-3.5-flash-lite`, default `max_retries=3`, `backoff_seconds=2.0`), Pytest.
+- **Deliverables:** `backend/app/workflow/state.py`, `backend/app/workflow/graph.py`, `backend/app/workflow/nodes.py`, `backend/app/workflow/store.py`, `backend/app/agents/bull.py`, `backend/app/agents/bear.py`, `backend/app/agents/critic.py`, `backend/app/agents/prompts/{bull,bear,critic}.md`, `backend/app/analysis/claim_checks.py`, `backend/app/research/report_builder.py`, `backend/app/schemas/report.py`, `backend/app/api/research.py`, `backend/tests/test_workflow.py`, `backend/tests/test_claim_checks.py`, `backend/tests/test_report_builder.py`, `backend/tests/test_research_api.py`.
 - **Tasks:**
   1. Design doc in chat: state, nodes, report schema, critic rules. → **G4**
   2. `claim_checks.py` + tests (pure Python).
@@ -230,65 +234,91 @@ Strictly sequential in principle: do not start a phase until the previous phase 
 - **Risks/unknowns:** latency and cost (~6–8 LLM calls per run); Gemini rate limits mid-run; tolerance choice for numeric matching (proposed: relative 1% / rounding-aware, confirm at G4); in-memory runs lost on restart (fixed in Phase 6).
 - **Effort:** 6 days.
 
-## Phase 6 — Frontend + database
+## Phase 6 — Database & persistence (PostgreSQL + SQLAlchemy)
+
+- **Status:** Done (awaiting review)
+- **Goal:** Persist research runs, per-node agent events, and final reports in PostgreSQL so research history survives backend restarts.
+- **Work:** **(G5)** Built:
+  - PostgreSQL 16 service via `docker-compose.yml` mapped to host port `5433:5432` (avoids clashing with local Windows PostgreSQL on `5432`), with named volume and `pg_isready` healthcheck
+  - SQLAlchemy 2.x ORM models (`app/db/models.py`) using portable `Uuid(as_uuid=False)`, `DateTime(timezone=True)`, and generic `JSON`:
+    - `research_runs` (`id` UUID PK, `ticker` indexed, `status`, `created_at` indexed, `finished_at`, `error`)
+    - `agent_events` (`id` autoincrement integer PK for deterministic tie-breaking, `run_id` UUID FK `ON DELETE CASCADE` indexed, `node`, `status`, `started_at`, `ended_at`, `message`)
+    - `reports` (`run_id` UUID PK + FK `ON DELETE CASCADE`, `report_json`, `created_at`)
+  - engine/session setup (`app/db/session.py`) with `create_all` at startup, SQLite `PRAGMA foreign_keys=ON` + `StaticPool` for offline tests, and graceful fallback to `InMemoryRunStore` when `DATABASE_URL` is unset
+  - `DatabaseRunStore` (`app/db/repository.py`) implementing the shared `RunStore` protocol (`app/workflow/store.py`)
+  - `GET /api/research?ticker=&limit=` history route returning `list[ResearchRunSummary]` newest-first + FastAPI lifespan engine disposal in `app/main.py`.
+- **Tech/stack:** PostgreSQL 16 (`postgres:16-alpine` via Docker Compose on port `5433`), SQLAlchemy (`2.1.10`), psycopg 3 (`3.3.11`), FastAPI, Pytest.
+- **Deliverables:** `docker-compose.yml` (db service), `backend/app/db/session.py`, `backend/app/db/models.py`, `backend/app/db/repository.py`, `backend/app/workflow/store.py` (shared `RunStore` protocol), updated `backend/app/api/research.py` (`GET /api/research` history route), updated `backend/app/main.py`, `backend/tests/test_repository.py`.
+- **Tasks:**
+  1. Confirm DB schema, `DATABASE_URL` startup behavior, and test DB strategy. → **G5**
+  2. Add `docker-compose.yml` Postgres service and SQLAlchemy/psycopg dependencies.
+  3. Build `db/models.py`, `db/session.py`, and `db/repository.py` matching `RunStore` protocol.
+  4. Wire `DatabaseRunStore` when `DATABASE_URL` is set (keeping `InMemoryRunStore` fallback when unset) and add `GET /api/research` history route.
+  5. Write offline repository & history API tests (`test_repository.py`) plus live Postgres persistence/restart verification.
+- **Depends on:** Phase 5 (`ResearchRunState`, `AgentEvent`, `FinalReport`, `InMemoryRunStore`).
+- **Acceptance:**
+  - `docker compose up -d db` + backend with `DATABASE_URL` → a research run persists; after restarting the backend, the run and its report are still returned by `GET /api/research` and `GET /api/research/{run_id}`.
+  - `pytest` runs green **offline** (including `tests/test_repository.py` without requiring Docker).
+  - Backend still starts and `/health` returns `200` when `DATABASE_URL` is unset.
+- **Tests:** `test_create_and_get_run`, `test_append_events_ordered`, `test_update_started_event_in_place`, `test_save_and_load_report_roundtrip`, `test_history_lists_newest_first`, `test_history_endpoint`, `test_live_postgres_persistence` (`@pytest.mark.live`).
+- **Risks/unknowns:** test DB strategy (SQLite in-memory with SQLAlchemy generic `JSON` for fast offline unit tests + live Postgres test against Docker Compose); timezone handling between SQLite and Postgres (`DateTime(timezone=True)`).
+- **Effort:** 2 days.
+
+## Phase 7 — Frontend dashboard (React + Vite + Tailwind + Recharts)
 
 - **Status:** Not started
-- **Goal:** Persist research runs in PostgreSQL and provide a React dashboard showing company data, live agent activity, reports, and research history.
-- **Work:** **(G5)** Present the DB schema and page list first. Then build:
-  - Postgres via docker-compose
-  - SQLAlchemy models: `research_runs` (id, ticker, status, created_at, finished_at, error), `agent_events` (run_id, node, status, started_at, ended_at, message), `reports` (run_id, report JSON)
-  - a repository layer that replaces the in-memory run store
-  - `GET /api/research` history route; CORS
-  - React app pages:
-    - Search: ticker input + search results
-    - Research Run: agent timeline polling every ~2s, then the report
-    - Report view: findings, risk list with severity, Bull vs Bear side by side, verification badges per claim, sources with links, disclaimer
-    - Financial charts (Recharts): revenue/net income, margins, FCF
-    - History.
-- **Tech/stack:** PostgreSQL, SQLAlchemy 2.x, psycopg 3, Docker Compose, React + Vite (TypeScript default), Tailwind CSS (**TODO verify** v4 Vite setup), Recharts, React Router, fetch API. Optional: Vitest.
-- **Deliverables:** `docker-compose.yml` (db service), `backend/app/db/session.py`, `backend/app/db/models.py`, `backend/app/db/repository.py`, `backend/tests/test_repository.py`, `frontend/` (Vite project), `frontend/src/api/client.ts`, `frontend/src/types/report.ts`, `frontend/src/pages/{SearchPage,ResearchRunPage,HistoryPage}.tsx`, `frontend/src/components/{FinancialCharts,AgentTimeline,ReportView,RiskList,DebateView,ClaimBadge,SourceList,Disclaimer}.tsx`.
+- **Goal:** Provide a clean React dashboard showing company search, financial charts, live agent activity timeline, verified research reports, and research history.
+- **Work:** **(G6)** Present the page list/wireframe and CORS/API contract first. Then build:
+  - Backend CORS configuration in `app/main.py` / `app/config.py` (allowing local Vite dev origin)
+  - React + Vite + TypeScript + Tailwind CSS app under `frontend/`
+  - Typed API client mirroring backend Pydantic schemas (`frontend/src/api/client.ts`, `frontend/src/types/report.ts`)
+  - Pages:
+    - Search: ticker input + FMP search results + quick-launch research run
+    - Research Run: agent timeline polling `GET /api/research/{run_id}` every ~2s, then full report
+    - Report view: findings, risk list with severity + Python risk flags, Bull vs Bear side by side, debate conclusion, verification badges per claim (`supported` / `partially_supported` / `unsupported`), clickable sources with URLs, educational disclaimer
+    - Financial charts (Recharts): revenue & net income, margins, free cash flow
+    - History: past runs from `GET /api/research` linking into each saved report.
+- **Tech/stack:** React, Vite, TypeScript (default), Tailwind CSS (**TODO verify** v4 Vite setup), Recharts, React Router, fetch API. Optional: Vitest.
+- **Deliverables:** `frontend/` (Vite project), `frontend/src/api/client.ts`, `frontend/src/types/report.ts`, `frontend/src/pages/{SearchPage,ResearchRunPage,HistoryPage}.tsx`, `frontend/src/components/{FinancialCharts,AgentTimeline,ReportView,RiskList,DebateView,ClaimBadge,SourceList,Disclaimer}.tsx`, CORS config in `backend/app/config.py` & `backend/app/main.py`.
 - **Tasks:**
   0. Fix `npm` on PATH (it was not found on 2026-12-25).
-  1. DB schema + wireframe/page list. → **G5**
-  2. Compose Postgres; models; session; repository + tests.
-  3. Swap the run store to the DB; add the history route; CORS.
-  4. Scaffold Vite + Tailwind + Router; API client + types mirroring Pydantic schemas.
-  5. Search page → start run → Run page with timeline polling.
-  6. Report view + charts.
-  7. History page.
-- **Depends on:** Phase 5 (report schema, events, routes); Phase 2 (financials route for charts).
+  1. Confirm page list/wireframe and TypeScript/Tailwind setup. → **G6**
+  2. Add CORS middleware to FastAPI backend + test.
+  3. Scaffold Vite + TypeScript + Tailwind + React Router; write API client + types mirroring Pydantic schemas.
+  4. Search page → start run → Run page with live timeline polling.
+  5. Report view + Recharts financial charts.
+  6. History page + end-to-end manual walkthrough.
+- **Depends on:** Phase 6 (persistent runs + `GET /api/research` history route); Phase 5 (report schema, events, run routes); Phase 2 (financials route for charts).
 - **Acceptance:**
-  - `docker compose up -d db` + backend → a run persists; after a backend restart the run is still listed in `GET /api/research`.
-  - `pytest` green (repository tests against a test DB).
-  - `npm run build` succeeds.
-  - Manual: enter NVDA → timeline shows each agent progressing → report renders with charts, verification badges, clickable sources, and disclaimer → appears in History.
-- **Tests:** `test_create_and_get_run`, `test_append_events_ordered`, `test_save_and_load_report_roundtrip`, `test_history_lists_newest_first`, `test_history_endpoint`.
-- **Risks/unknowns:** npm/PATH; TS types drifting from Pydantic (keep one `report.ts`, update with the schema); test DB strategy (decide: Postgres test DB in compose vs SQLite with generic JSON type).
-- **Effort:** 6 days.
+  - `npm run build` succeeds with zero TypeScript errors.
+  - Manual: enter NVDA → timeline shows each agent progressing → report renders with financial charts, verification badges, clickable sources, and disclaimer → appears in History and reloads cleanly after page refresh.
+- **Tests:** TypeScript typecheck (`tsc --noEmit`), production build (`npm run build`), backend CORS test (`test_cors_allows_frontend_origin`), optional Vitest component smoke tests.
+- **Risks/unknowns:** `npm` on PATH / PowerShell execution policy; TS types drifting from Pydantic (keep one `report.ts` synced with `schemas/report.py` and `schemas/financials.py`).
+- **Effort:** 4 days.
 
-## Phase 7 — Testing, polish, evaluation
+## Phase 8 — Testing, polish, evaluation
 
 - **Status:** Not started
 - **Goal:** Harden calculations, verification, and failure handling, and produce a measured single-agent vs multi-agent comparison with a dockerized, documented release.
-- **Work:** **(G6)** Present the evaluation design first. Then:
+- **Work:** **(G7)** Present the evaluation design first. Then:
   - Calculations: more edge cases plus hand-verified values for 2–3 tickers.
   - Evidence verification: measure citation validity and numeric accuracy.
   - Failure handling tests, with clean UI messages, for: FMP down/429, Finnhub down, LLM invalid output/timeout, unknown ticker.
   - Single-agent baseline: one LLM call over the same `ResearchContext`, producing the same `FinalReport` schema, scored by the same deterministic checks.
-  - Evaluation script over a fixed ticker set (~5–6, chosen at G6). Metrics: citation validity rate, numeric accuracy rate, unsupported-claim rate, risk count/coverage, presence of both bull and bear views, latency, LLM calls. Plus a small manual rubric sample.
+  - Evaluation script over a fixed ticker set (~5–6, chosen at G7). Metrics: citation validity rate, numeric accuracy rate, unsupported-claim rate, risk count/coverage, presence of both bull and bear views, latency, LLM calls. Plus a small manual rubric sample.
   - Dockerfiles + full compose; README (setup, architecture diagram, limitations, disclaimer); `EVALUATION.md`.
   - Stretch: SEC EDGAR cross-check of revenue/net income (**TODO verify** EDGAR API + User-Agent requirement).
 - **Tech/stack:** Pytest, pytest-cov, respx, Docker, Docker Compose, Gemini provider, LangGraph workflow (existing).
 - **Deliverables:** `backend/app/agents/single_agent.py`, `backend/eval/run_eval.py`, `backend/eval/tickers.json`, `backend/eval/results/*.json`, `EVALUATION.md`, `backend/Dockerfile`, `frontend/Dockerfile`, updated `docker-compose.yml`, `README.md`, `backend/tests/test_failure_handling.py`, `backend/tests/test_single_agent.py`, `backend/tests/test_eval_metrics.py`.
 - **Tasks:**
-  1. Evaluation design. → **G6**
+  1. Evaluation design. → **G7**
   2. Edge-case calculation tests + hand-verified fixtures.
   3. Failure handling tests and fixes; UI error states.
   4. Single-agent baseline + tests.
   5. Eval script + metrics + run + `EVALUATION.md`.
   6. Docker full stack; README.
   7. (Stretch) SEC EDGAR check.
-- **Depends on:** Phases 1–6.
+- **Depends on:** Phases 1–7.
 - **Acceptance:**
   - `pytest` full suite green offline; `pytest --cov=app/analysis` ≥ 90%.
   - `python -m eval.run_eval` writes results JSON and a comparison table in `EVALUATION.md`.

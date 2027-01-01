@@ -1,0 +1,57 @@
+[
+  {
+    "category": "company",
+    "datetime": 1734220800,
+    "headline": "Synthetic Test Co Launches New Cloud Analytics Suite",
+    "id": 900001,
+    "image": "https://example.com/img1.png",
+    "related": "TSTC",
+    "source": "Synthetic Wire",
+    "summary": "Synthetic Test Co announced a new cloud analytics suite aimed at enterprise customers.",
+    "url": "https://example.com/news/900001"
+  },
+  {
+    "category": "company",
+    "datetime": 1734134400,
+    "headline": "Synthetic Test Co Launches New Cloud Analytics Suite!",
+    "id": 900002,
+    "image": "https://example.com/img1.png",
+    "related": "TSTC",
+    "source": "Syndicated News",
+    "summary": "Syndicated duplicate of the cloud analytics launch headline.",
+    "url": "https://example.com/news/900002-syndicated"
+  },
+  {
+    "category": "company",
+    "datetime": 1734307200,
+    "headline": "Synthetic Test Co Expands European Data Center Footprint",
+    "id": 900003,
+    "image": "https://example.com/img3.png",
+    "related": "TSTC",
+    "source": "Tech Daily",
+    "summary": "Synthetic Test Co opened two regional data centers in Europe to lower latency.",
+    "url": "https://example.com/news/900003"
+  },
+  {
+    "category": "company",
+    "datetime": 1734048000,
+    "headline": "Regulators Review Enterprise Software Pricing Across Industry",
+    "id": 900004,
+    "image": "https://example.com/img4.png",
+    "related": "TSTC",
+    "source": "Market Watchers",
+    "summary": "Industry regulators opened an informational inquiry covering several software vendors including Synthetic Test Co.",
+    "url": "https://example.com/news/900004"
+  },
+  {
+    "category": "company",
+    "datetime": 1734000000,
+    "headline": "Duplicate URL Article",
+    "id": 900005,
+    "image": "",
+    "related": "TSTC",
+    "source": "Mirror Site",
+    "summary": "Same URL as article 900004.",
+    "url": "https://example.com/news/900004"
+  }
+]

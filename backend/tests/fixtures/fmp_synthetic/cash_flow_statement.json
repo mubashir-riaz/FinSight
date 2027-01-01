@@ -1,0 +1,38 @@
+[
+  {
+    "date": "2024-12-31",
+    "symbol": "TSTC",
+    "reportedCurrency": "USD",
+    "fiscalYear": "2024",
+    "period": "FY",
+    "operatingCashFlow": 300000000,
+    "capitalExpenditure": -90000000,
+    "freeCashFlow": 210000000,
+    "stockBasedCompensation": 30000000,
+    "netDividendsPaid": -40000000
+  },
+  {
+    "date": "2023-12-31",
+    "symbol": "TSTC",
+    "reportedCurrency": "USD",
+    "fiscalYear": "2023",
+    "period": "FY",
+    "operatingCashFlow": 200000000,
+    "capitalExpenditure": -80000000,
+    "freeCashFlow": 120000000,
+    "stockBasedCompensation": 25000000,
+    "netDividendsPaid": -30000000
+  },
+  {
+    "date": "2022-12-31",
+    "symbol": "TSTC",
+    "reportedCurrency": "USD",
+    "fiscalYear": "2022",
+    "period": "FY",
+    "operatingCashFlow": 120000000,
+    "capitalExpenditure": -70000000,
+    "freeCashFlow": 50000000,
+    "stockBasedCompensation": 20000000,
+    "netDividendsPaid": -20000000
+  }
+]
